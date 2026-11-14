@@ -84,6 +84,16 @@ function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] 
   return Array.from(map.values());
 }
 
+async function fetchJson<T>(url: string): Promise<T | null> {
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    return null;
+  }
+  return (await res.json()) as T;
+}
+
 function loadInitialState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -143,6 +153,8 @@ export default function App() {
   const [apiLiveChat, setApiLiveChat] = useState<LiveChatMessage[]>([]);
   const [apiSearchResults, setApiSearchResults] = useState<Video[] | null>(null);
   const [isFeedLoading, setIsFeedLoading] = useState(true);
+  const [feedError, setFeedError] = useState(false);
+  const [feedRetryNonce, setFeedRetryNonce] = useState(0);
   const [isSearching, setIsSearching] = useState(false);
   const [liveSuggestions, setLiveSuggestions] = useState<string[]>([]);
 
@@ -224,8 +236,7 @@ export default function App() {
 
   const prefetchVideoDetails = (videoId: string) => {
     if (!isRealYouTubeId(videoId) || videoDetailCacheRef.current.has(videoId)) return;
-    fetch(`/api/youtube/video/${encodeURIComponent(videoId)}`)
-      .then((res) => (res.ok ? res.json() : null))
+    fetchJson<any>(`/api/youtube/video/${encodeURIComponent(videoId)}`)
       .then((data) => {
         if (data) {
           videoDetailCacheRef.current.set(videoId, data);
@@ -234,21 +245,44 @@ export default function App() {
       .catch(() => {});
   };
 
-  // Fetch real YouTube feed from YouTube.js backend when activeCategory changes
+  // Fetch real YouTube feed from backend when activeCategory or retry changes
   useEffect(() => {
     if (activeCategory === 'Watched') {
       setIsFeedLoading(false);
+      setFeedError(false);
       return;
     }
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     setIsFeedLoading(true);
+    setFeedError(false);
 
-    fetch(`/api/youtube/feed?category=${encodeURIComponent(activeCategory)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled || !data) return;
+    const loadFeed = async (attempt: number) => {
+      try {
+        const data = await fetchJson<{
+          videos?: Video[];
+          shorts?: ShortItem[];
+          channels?: Channel[];
+        }>(`/api/youtube/feed?category=${encodeURIComponent(activeCategory)}`);
+
+        if (cancelled) return;
+
+        const hasVideos = Boolean(data && Array.isArray(data.videos) && data.videos.length > 0);
+        if (!hasVideos && attempt === 0) {
+          retryTimer = setTimeout(() => {
+            if (!cancelled) void loadFeed(1);
+          }, 800);
+          return;
+        }
+
+        if (!data) {
+          setFeedError(true);
+          setIsFeedLoading(false);
+          return;
+        }
+
         if (Array.isArray(data.videos)) {
-          setApiVideos((prev) => mergeById(data.videos, prev));
+          setApiVideos((prev) => mergeById(data.videos!, prev));
           if (!activeVideoId && data.videos[0]?.id) {
             setActiveVideoId(data.videos[0].id);
           }
@@ -264,7 +298,7 @@ export default function App() {
           }
         }
         if (Array.isArray(data.shorts)) {
-          setApiShorts((prev) => mergeById(data.shorts, prev));
+          setApiShorts((prev) => mergeById(data.shorts!, prev));
           if (!activeShortId && data.shorts[0]?.id) {
             setActiveShortId(data.shorts[0].id);
           }
@@ -276,29 +310,39 @@ export default function App() {
           }
         }
         if (Array.isArray(data.channels)) {
-          setApiChannels((prev) => mergeById(data.channels, prev));
+          setApiChannels((prev) => mergeById(data.channels!, prev));
         }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setIsFeedLoading(false);
-      });
+        setIsFeedLoading(false);
+      } catch {
+        if (cancelled) return;
+        if (attempt === 0) {
+          retryTimer = setTimeout(() => {
+            if (!cancelled) void loadFeed(1);
+          }, 800);
+          return;
+        }
+        setFeedError(true);
+        setIsFeedLoading(false);
+      }
+    };
+
+    void loadFeed(0);
 
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [activeCategory]);
+  }, [activeCategory, feedRetryNonce]);
 
   // Eagerly prefetch YouTube Shorts on initial mount & when opening Shorts view for 0ms Shorts startup
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/youtube/shorts')
-      .then((res) => (res.ok ? res.json() : null))
+    fetchJson<{ shorts?: ShortItem[]; channels?: Channel[] }>('/api/youtube/shorts')
       .then((data) => {
         if (cancelled || !data) return;
         if (Array.isArray(data.shorts) && data.shorts.length > 0) {
-          setApiShorts((prev) => mergeById(data.shorts, prev));
-          setActiveShortId((prev) => prev || data.shorts[0].id);
+          setApiShorts((prev) => mergeById(data.shorts!, prev));
+          setActiveShortId((prev) => prev || data.shorts![0].id);
           for (const s of data.shorts.slice(0, 6)) {
             if (s?.thumbnail) {
               const img = new Image();
@@ -307,7 +351,7 @@ export default function App() {
           }
         }
         if (Array.isArray(data.channels) && data.channels.length > 0) {
-          setApiChannels((prev) => mergeById(data.channels, prev));
+          setApiChannels((prev) => mergeById(data.channels!, prev));
         }
       })
       .catch(() => {});
@@ -328,8 +372,7 @@ export default function App() {
       return;
     }
 
-    fetch(`/api/youtube/video/${encodeURIComponent(activeVideoId)}`)
-      .then((res) => (res.ok ? res.json() : null))
+    fetchJson<any>(`/api/youtube/video/${encodeURIComponent(activeVideoId)}`)
       .then((data) => {
         if (cancelled || !data) return;
         videoDetailCacheRef.current.set(activeVideoId, data);
@@ -350,8 +393,7 @@ export default function App() {
       return;
     }
     const timer = setTimeout(() => {
-      fetch(`/api/youtube/suggestions?q=${encodeURIComponent(q)}`)
-        .then((res) => (res.ok ? res.json() : null))
+      fetchJson<{ suggestions?: string[] }>(`/api/youtube/suggestions?q=${encodeURIComponent(q)}`)
         .then((data) => {
           if (data && Array.isArray(data.suggestions)) {
             setLiveSuggestions(data.suggestions);
@@ -524,15 +566,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 
     if (channelId && channelId !== 'ch_local') {
-      fetch(`/api/youtube/channel/${encodeURIComponent(channelId)}`)
-        .then((res) => (res.ok ? res.json() : null))
+      fetchJson<{ channel?: Channel; videos?: Video[] }>(`/api/youtube/channel/${encodeURIComponent(channelId)}`)
         .then((data) => {
           if (!data) return;
           if (data.channel) {
-            setApiChannels((prev) => mergeById([data.channel], prev));
+            setApiChannels((prev) => mergeById([data.channel!], prev));
           }
           if (Array.isArray(data.videos)) {
-            setApiVideos((prev) => mergeById(data.videos, prev));
+            setApiVideos((prev) => mergeById(data.videos!, prev));
           }
         })
         .catch(() => {});
@@ -568,16 +609,15 @@ export default function App() {
       recentSearches: [trimmed, ...prev.recentSearches.filter((r) => r.toLowerCase() !== trimmed.toLowerCase())].slice(0, 8),
     }));
 
-    fetch(`/api/youtube/search?q=${encodeURIComponent(trimmed)}`)
-      .then((res) => (res.ok ? res.json() : null))
+    fetchJson<{ videos?: Video[]; channels?: Channel[] }>(`/api/youtube/search?q=${encodeURIComponent(trimmed)}`)
       .then((data) => {
         if (!data) return;
         if (Array.isArray(data.videos)) {
           setApiSearchResults(data.videos);
-          setApiVideos((prev) => mergeById(data.videos, prev));
+          setApiVideos((prev) => mergeById(data.videos!, prev));
         }
         if (Array.isArray(data.channels)) {
-          setApiChannels((prev) => mergeById(data.channels, prev));
+          setApiChannels((prev) => mergeById(data.channels!, prev));
         }
       })
       .catch(() => {})
@@ -935,17 +975,32 @@ export default function App() {
                   </div>
                 ) : homeFilteredVideos.length === 0 ? (
                   <div className="py-16 text-center max-w-md mx-auto">
-                    <p className="text-lg font-semibold">No videos in “{activeCategory}”</p>
-                    <p className="text-sm text-[#606060] dark:text-[#aaa] mt-1">
-                      Watch videos or switch back to All to browse the live YouTube feed.
+                    <p className="text-lg font-semibold">
+                      {feedError ? 'Could not load live videos' : `No videos in “${activeCategory}”`}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setActiveCategory('All')}
-                      className="mt-4 h-9 px-5 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] text-sm font-medium"
-                    >
-                      Show all videos
-                    </button>
+                    <p className="text-sm text-[#606060] dark:text-[#aaa] mt-1">
+                      {feedError
+                        ? 'The live YouTube feed timed out or could not be reached. Please try again.'
+                        : 'Watch videos or switch back to All to browse the live YouTube feed.'}
+                    </p>
+                    <div className="mt-4 flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setFeedRetryNonce((n) => n + 1)}
+                        className="h-9 px-5 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] text-sm font-medium"
+                      >
+                        Retry
+                      </button>
+                      {activeCategory !== 'All' && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveCategory('All')}
+                          className="h-9 px-5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-sm font-medium"
+                        >
+                          Show all videos
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <>

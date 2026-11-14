@@ -15,6 +15,7 @@ import {
   sortComments,
   toggleReaction,
   getBackLabelForView,
+  extractVideosFromYouTubeHtml,
 } from './youtubeLogic';
 import type { CommentItem, Video } from '../types/youtube';
 
@@ -219,3 +220,69 @@ test('formats Watch page back button label for previous view', () => {
   assert.equal(getBackLabelForView(undefined), 'Back to Home');
 });
 
+test('extracts real videos and shorts from YouTube ytInitialData HTML fallback', () => {
+  const fakeInitialData = {
+    contents: {
+      twoColumnSearchResultsRenderer: {
+        primaryContents: {
+          sectionListRenderer: {
+            contents: [
+              {
+                itemSectionRenderer: {
+                  contents: [
+                    {
+                      videoRenderer: {
+                        videoId: 'dQw4w9WgXcQ',
+                        title: { runs: [{ text: 'Minimalist Workspace Build 4K' }] },
+                        longBylineText: {
+                          runs: [
+                            {
+                              text: 'Studio Craft',
+                              navigationEndpoint: { browseEndpoint: { browseId: 'UCstudio123' } },
+                            },
+                          ],
+                        },
+                        lengthText: { simpleText: '12:30' },
+                        viewCountText: { simpleText: '420K views' },
+                        publishedTimeText: { simpleText: '3 days ago' },
+                        ownerBadges: [{ metadataBadgeRenderer: { tooltip: 'Verified' } }],
+                      },
+                    },
+                    {
+                      reelItemRenderer: {
+                        videoId: 'fN_iiDCxjPo',
+                        headline: { simpleText: 'Latte Art Pour #shorts' },
+                        viewCountText: { simpleText: '1.2M views' },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+
+  const sampleHtml = `<html><head></head><body><script>var ytInitialData = ${JSON.stringify(
+    fakeInitialData
+  )};</script></body></html>`;
+
+  const res = extractVideosFromYouTubeHtml(sampleHtml, { category: 'Tech', max: 10 });
+  assert.equal(res.videos.length, 1);
+  assert.equal(res.videos[0].id, 'dQw4w9WgXcQ');
+  assert.equal(res.videos[0].title, 'Minimalist Workspace Build 4K');
+  assert.equal(res.videos[0].durationSeconds, 750);
+  assert.equal(res.videos[0].views, 420000);
+  assert.equal(res.videos[0].channelName, 'Studio Craft');
+  assert.equal(res.videos[0].channelVerified, true);
+
+  assert.equal(res.shorts.length, 1);
+  assert.equal(res.shorts[0].id, 'fN_iiDCxjPo');
+  assert.equal(res.shorts[0].views, 1200000);
+
+  const shortMode = extractVideosFromYouTubeHtml(sampleHtml, { forceShort: true, max: 10 });
+  assert.equal(shortMode.videos.length, 0);
+  assert.equal(shortMode.shorts.length, 2);
+});
