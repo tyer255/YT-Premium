@@ -26,6 +26,13 @@ import {
 import { ShortsOutlineIcon } from './components/YouTubeIcons';
 import { CATEGORY_CHIPS } from './constants/youtubeConfig';
 import { filterVideos, getBackLabelForView, isRealYouTubeId } from './utils/youtubeLogic';
+import {
+  fetchClientFeedFallback,
+  fetchClientSearchFallback,
+  fetchClientShortsFallback,
+  fetchClientSuggestionsFallback,
+  fetchClientVideoFallback,
+} from './utils/clientYoutubeFallback';
 import type {
   Channel,
   CommentItem,
@@ -257,76 +264,57 @@ export default function App() {
     setIsFeedLoading(true);
     setFeedError(false);
 
-    const loadFeed = async (attempt: number) => {
+    const loadFeed = async () => {
       try {
-        const data = await fetchJson<{
+        let data = await fetchJson<{
           videos?: Video[];
           shorts?: ShortItem[];
           channels?: Channel[];
-        }>(`/api/youtube/feed?category=${encodeURIComponent(activeCategory)}`);
+        }>(`/api/youtube/feed?category=${encodeURIComponent(activeCategory)}`).catch(() => null);
 
         if (cancelled) return;
 
-        const hasVideos = Boolean(data && Array.isArray(data.videos) && data.videos.length > 0);
-        if (!hasVideos && attempt === 0) {
-          retryTimer = setTimeout(() => {
-            if (!cancelled) void loadFeed(1);
-          }, 800);
-          return;
+        const hasServerVideos = Boolean(data && Array.isArray(data.videos) && data.videos.length > 0);
+        if (!hasServerVideos) {
+          const clientFallback = await fetchClientFeedFallback(activeCategory).catch(() => null);
+          if (cancelled) return;
+          if (clientFallback && clientFallback.videos.length > 0) {
+            data = clientFallback;
+          }
         }
 
-        if (!data) {
+        if (!data || !Array.isArray(data.videos) || data.videos.length === 0) {
           setFeedError(true);
           setIsFeedLoading(false);
           return;
         }
 
-        if (Array.isArray(data.videos)) {
-          setApiVideos((prev) => mergeById(data.videos!, prev));
-          if (!activeVideoId && data.videos[0]?.id) {
-            setActiveVideoId(data.videos[0].id);
-          }
-          // Pre-decode thumbnails and prefetch top 3 videos for 0ms Watch view startup
-          for (const v of data.videos.slice(0, 6)) {
-            if (v?.thumbnail) {
-              const img = new Image();
-              img.src = v.thumbnail;
-            }
-          }
-          for (const v of data.videos.slice(0, 3)) {
-            if (v?.id) prefetchVideoDetails(v.id);
-          }
+        setApiVideos((prev) => mergeById(data!.videos!, prev));
+        if (!activeVideoId && data.videos[0]?.id) {
+          setActiveVideoId(data.videos[0].id);
         }
-        if (Array.isArray(data.shorts)) {
-          setApiShorts((prev) => mergeById(data.shorts!, prev));
+        for (const v of data.videos.slice(0, 3)) {
+          if (v?.id) prefetchVideoDetails(v.id);
+        }
+
+        if (Array.isArray(data.shorts) && data.shorts.length > 0) {
+          setApiShorts((prev) => mergeById(data!.shorts!, prev));
           if (!activeShortId && data.shorts[0]?.id) {
             setActiveShortId(data.shorts[0].id);
           }
-          for (const s of data.shorts.slice(0, 6)) {
-            if (s?.thumbnail) {
-              const img = new Image();
-              img.src = s.thumbnail;
-            }
-          }
         }
-        if (Array.isArray(data.channels)) {
-          setApiChannels((prev) => mergeById(data.channels!, prev));
+        if (Array.isArray(data.channels) && data.channels.length > 0) {
+          setApiChannels((prev) => mergeById(data!.channels!, prev));
         }
         setIsFeedLoading(false);
       } catch {
         if (cancelled) return;
-        if (attempt === 0) {
-          retryTimer = setTimeout(() => {
-            if (!cancelled) void loadFeed(1);
-          }, 800);
-          return;
-        }
         setFeedError(true);
         setIsFeedLoading(false);
       }
     };
 
-    void loadFeed(0);
+    void loadFeed();
 
     return () => {
       cancelled = true;
@@ -337,24 +325,23 @@ export default function App() {
   // Eagerly prefetch YouTube Shorts on initial mount & when opening Shorts view for 0ms Shorts startup
   useEffect(() => {
     let cancelled = false;
-    fetchJson<{ shorts?: ShortItem[]; channels?: Channel[] }>('/api/youtube/shorts')
-      .then((data) => {
-        if (cancelled || !data) return;
-        if (Array.isArray(data.shorts) && data.shorts.length > 0) {
-          setApiShorts((prev) => mergeById(data.shorts!, prev));
-          setActiveShortId((prev) => prev || data.shorts![0].id);
-          for (const s of data.shorts.slice(0, 6)) {
-            if (s?.thumbnail) {
-              const img = new Image();
-              img.src = s.thumbnail;
-            }
-          }
-        }
-        if (Array.isArray(data.channels) && data.channels.length > 0) {
-          setApiChannels((prev) => mergeById(data.channels!, prev));
-        }
-      })
-      .catch(() => {});
+    (async () => {
+      let data = await fetchJson<{ shorts?: ShortItem[]; channels?: Channel[] }>('/api/youtube/shorts').catch(
+        () => null
+      );
+      if (cancelled) return;
+      if (!data || !Array.isArray(data.shorts) || data.shorts.length === 0) {
+        data = await fetchClientShortsFallback().catch(() => null);
+      }
+      if (cancelled || !data) return;
+      if (Array.isArray(data.shorts) && data.shorts.length > 0) {
+        setApiShorts((prev) => mergeById(data!.shorts!, prev));
+        setActiveShortId((prev) => prev || data!.shorts![0].id);
+      }
+      if (Array.isArray(data.channels) && data.channels.length > 0) {
+        setApiChannels((prev) => mergeById(data!.channels!, prev));
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -372,13 +359,18 @@ export default function App() {
       return;
     }
 
-    fetchJson<any>(`/api/youtube/video/${encodeURIComponent(activeVideoId)}`)
-      .then((data) => {
-        if (cancelled || !data) return;
-        videoDetailCacheRef.current.set(activeVideoId, data);
-        applyVideoDetailData(data);
-      })
-      .catch(() => {});
+    (async () => {
+      let data = await fetchJson<any>(`/api/youtube/video/${encodeURIComponent(activeVideoId)}`).catch(
+        () => null
+      );
+      if (cancelled) return;
+      if (!data || !data.video) {
+        data = await fetchClientVideoFallback(activeVideoId).catch(() => null);
+      }
+      if (cancelled || !data) return;
+      videoDetailCacheRef.current.set(activeVideoId, data);
+      applyVideoDetailData(data);
+    })();
 
     return () => {
       cancelled = true;
@@ -393,13 +385,19 @@ export default function App() {
       return;
     }
     const timer = setTimeout(() => {
-      fetchJson<{ suggestions?: string[] }>(`/api/youtube/suggestions?q=${encodeURIComponent(q)}`)
-        .then((data) => {
-          if (data && Array.isArray(data.suggestions)) {
-            setLiveSuggestions(data.suggestions);
-          }
-        })
-        .catch(() => {});
+      (async () => {
+        const data = await fetchJson<{ suggestions?: string[] }>(
+          `/api/youtube/suggestions?q=${encodeURIComponent(q)}`
+        ).catch(() => null);
+        if (data && Array.isArray(data.suggestions) && data.suggestions.length > 0) {
+          setLiveSuggestions(data.suggestions);
+          return;
+        }
+        const fallbackSuggestions = await fetchClientSuggestionsFallback(q).catch(() => []);
+        if (fallbackSuggestions.length > 0) {
+          setLiveSuggestions(fallbackSuggestions);
+        }
+      })();
     }, 220);
     return () => clearTimeout(timer);
   }, [searchQuery]);
@@ -609,19 +607,27 @@ export default function App() {
       recentSearches: [trimmed, ...prev.recentSearches.filter((r) => r.toLowerCase() !== trimmed.toLowerCase())].slice(0, 8),
     }));
 
-    fetchJson<{ videos?: Video[]; channels?: Channel[] }>(`/api/youtube/search?q=${encodeURIComponent(trimmed)}`)
-      .then((data) => {
-        if (!data) return;
-        if (Array.isArray(data.videos)) {
-          setApiSearchResults(data.videos);
-          setApiVideos((prev) => mergeById(data.videos!, prev));
+    (async () => {
+      try {
+        let data = await fetchJson<{ videos?: Video[]; channels?: Channel[] }>(
+          `/api/youtube/search?q=${encodeURIComponent(trimmed)}`
+        ).catch(() => null);
+        if (!data || !Array.isArray(data.videos) || data.videos.length === 0) {
+          data = await fetchClientSearchFallback(trimmed).catch(() => null);
         }
-        if (Array.isArray(data.channels)) {
-          setApiChannels((prev) => mergeById(data.channels!, prev));
+        if (data) {
+          if (Array.isArray(data.videos)) {
+            setApiSearchResults(data.videos);
+            setApiVideos((prev) => mergeById(data!.videos!, prev));
+          }
+          if (Array.isArray(data.channels)) {
+            setApiChannels((prev) => mergeById(data!.channels!, prev));
+          }
         }
-      })
-      .catch(() => {})
-      .finally(() => setIsSearching(false));
+      } finally {
+        setIsSearching(false);
+      }
+    })();
   };
 
   const handleToggleSubscribe = (channelId: string) => {

@@ -16,6 +16,8 @@ import {
   toggleReaction,
   getBackLabelForView,
   extractVideosFromYouTubeHtml,
+  extractYouTubeIdFromUrl,
+  mapPipedSearchItems,
 } from './youtubeLogic';
 import type { CommentItem, Video } from '../types/youtube';
 
@@ -285,4 +287,45 @@ test('extracts real videos and shorts from YouTube ytInitialData HTML fallback',
   const shortMode = extractVideosFromYouTubeHtml(sampleHtml, { forceShort: true, max: 10 });
   assert.equal(shortMode.videos.length, 0);
   assert.equal(shortMode.shorts.length, 2);
+});
+
+test('maps Piped API search items into typed Video, ShortItem, and Channel objects', () => {
+  assert.equal(extractYouTubeIdFromUrl('/watch?v=HVVlfElt8Uw'), 'HVVlfElt8Uw');
+  assert.equal(extractYouTubeIdFromUrl('/shorts/fN_iiDCxjPo'), 'fN_iiDCxjPo');
+
+  const pipedItems = [
+    {
+      url: '/watch?v=HVVlfElt8Uw',
+      type: 'stream',
+      title: 'Minimal Desk Setup Tour 2023 | Complete Modern Workspace Guide',
+      uploaderName: 'Minimal Desk Setups',
+      uploaderUrl: '/channel/UCeKpXJK771_MulzViTqnb0A',
+      uploadedDate: '3 years ago',
+      shortDescription: 'Desk walkthrough.',
+      duration: 467,
+      views: 229373,
+      uploaderVerified: true,
+      isShort: false,
+    },
+    {
+      url: '/watch?v=fN_iiDCxjPo',
+      type: 'stream',
+      title: 'Latte Art Pour #shorts',
+      uploaderName: 'Cafe Craft',
+      uploaderUrl: '/channel/UC_latte',
+      duration: 38,
+      views: 850000,
+      isShort: true,
+    },
+  ];
+
+  const mapped = mapPipedSearchItems(pipedItems, { category: 'Tech', max: 10 });
+  assert.equal(mapped.videos.length, 1);
+  assert.equal(mapped.videos[0].id, 'HVVlfElt8Uw');
+  assert.equal(mapped.videos[0].views, 229373);
+  assert.equal(mapped.videos[0].durationSeconds, 467);
+  assert.equal(mapped.videos[0].channelId, 'UCeKpXJK771_MulzViTqnb0A');
+  assert.equal(mapped.shorts.length, 1);
+  assert.equal(mapped.shorts[0].id, 'fN_iiDCxjPo');
+  assert.equal(mapped.channels.length, 2);
 });

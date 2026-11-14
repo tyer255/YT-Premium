@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { Innertube, Log } from 'youtubei.js';
 import {
+  CATEGORY_SEARCH_QUERIES,
   extractChaptersFromDescription,
   extractVideosFromYouTubeHtml,
   formatCompactCount,
@@ -10,6 +11,7 @@ import {
   parseCompactNumberString,
   type MapVideoOptions,
 } from '../src/utils/youtubeLogic';
+import { fetchPipedSearch } from '../src/utils/clientYoutubeFallback';
 import type { Channel, CommentItem, LiveChatMessage, ShortItem, Video } from '../src/types/youtube';
 
 Log.setLevel(Log.Level.NONE);
@@ -41,7 +43,7 @@ function getInnertube(): Promise<Innertube> {
         retrieve_player: false,
         generate_session_locally: true,
       }),
-      5000,
+      4500,
       'Innertube.create'
     ).catch((err) => {
       innertubePromise = null;
@@ -73,20 +75,6 @@ function setCached<T>(key: string, data: T): void {
   apiCache.set(key, { data, expiresAt: Date.now() + CACHE_TTL_MS });
 }
 
-const CATEGORY_SEARCH_QUERIES: Record<string, string> = {
-  All: 'minimalist desk setup 4k documentary tech review',
-  Tech: 'tech review desk setup hardware 2026 4k',
-  Coding: 'software engineering rust typescript system design benchmark',
-  Gaming: 'open world rpg gameplay unreal engine 5 review 4k',
-  Podcasts: 'engineering design podcast full episode interview',
-  Science: 'james webb space telescope astrophysics documentary 4k',
-  Cooking: 'japanese street food ramen mastery documentary 4k',
-  Travel: 'swiss alps scenic drive 4k drone documentary',
-  Cars: 'electric grand tourer coastal highway review 4k',
-  Filmmaking: 'cinema camera vintage lens cinematography breakdown',
-  'Recently uploaded': 'new tech science documentary 2026',
-};
-
 const CHAT_COLORS = ['#0f766e', '#7c3aed', '#b45309', '#1d4ed8', '#be123c', '#15803d'];
 
 const BROWSER_HEADERS = {
@@ -103,7 +91,7 @@ async function fetchYouTubeHtmlFallback(
 ): Promise<{ videos: Video[]; shorts: ShortItem[]; channels: Channel[] }> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 3500);
     const params = new URLSearchParams({ search_query: query });
     if (options.sp) params.set('sp', options.sp);
 
@@ -116,10 +104,16 @@ async function fetchYouTubeHtmlFallback(
       return { videos: [], shorts: [], channels: [] };
     }
     const html = await response.text();
-    return extractVideosFromYouTubeHtml(html, options);
+    const extracted = extractVideosFromYouTubeHtml(html, options);
+    if (extracted.videos.length > 0 || extracted.shorts.length > 0) {
+      return extracted;
+    }
   } catch {
-    return { videos: [], shorts: [], channels: [] };
+    // Proceed to Tier 3 Piped API fallback
   }
+
+  // Tier 3 fallback: Public Piped YouTube API (not blocked on AWS/Vercel datacenter IPs)
+  return fetchPipedSearch(query, options);
 }
 
 async function collectRealLiveChat(info: any, limit = 15, timeoutMs = 1800): Promise<LiveChatMessage[]> {
@@ -245,7 +239,7 @@ youtubeRouter.get('/feed', async (req, res) => {
     if (category === 'Live') {
       const liveSearch = await withTimeout(
         yt.search('live stream 24/7 lofi radio space news gaming coding', { features: ['live'] }),
-        5500,
+        4500,
         'feed:live'
       );
       addMappedList(liveSearch.videos || liveSearch.results || [], {
@@ -256,7 +250,7 @@ youtubeRouter.get('/feed', async (req, res) => {
     } else if (category === 'Members only') {
       const membersSearch = await withTimeout(
         yt.search('members only exclusive extended cut behind the scenes studio documentary'),
-        5500,
+        4500,
         'feed:members'
       );
       addMappedList(membersSearch.videos || membersSearch.results || [], {
@@ -266,10 +260,10 @@ youtubeRouter.get('/feed', async (req, res) => {
       });
     } else if (category === 'All') {
       const [mainSettled, liveSettled, memberSettled, shortSettled] = await Promise.allSettled([
-        withTimeout(yt.search(CATEGORY_SEARCH_QUERIES.All), 5500, 'feed:all:main'),
-        withTimeout(yt.search('live stream 24/7 lofi space radio', { features: ['live'] }), 5000, 'feed:all:live'),
-        withTimeout(yt.search('members only exclusive studio engineering breakdown'), 5000, 'feed:all:members'),
-        withTimeout(yt.search('satisfying coffee keyboard tokyo woodworking #shorts', { duration: 'short' as any }), 5000, 'feed:all:shorts'),
+        withTimeout(yt.search(CATEGORY_SEARCH_QUERIES.All), 4500, 'feed:all:main'),
+        withTimeout(yt.search('live stream 24/7 lofi space radio', { features: ['live'] }), 4000, 'feed:all:live'),
+        withTimeout(yt.search('members only exclusive studio engineering breakdown'), 4000, 'feed:all:members'),
+        withTimeout(yt.search('satisfying coffee keyboard tokyo woodworking #shorts', { duration: 'short' as any }), 4000, 'feed:all:shorts'),
       ]);
 
       if (mainSettled.status === 'fulfilled') {
@@ -303,17 +297,17 @@ youtubeRouter.get('/feed', async (req, res) => {
       }
     } else {
       const q = CATEGORY_SEARCH_QUERIES[category] || `${category} 4k video`;
-      const topicRes = await withTimeout(yt.search(q), 5500, `feed:${category}`);
+      const topicRes = await withTimeout(yt.search(q), 4500, `feed:${category}`);
       addMappedList(topicRes.videos || topicRes.results || [], {
         category,
         max: 16,
       });
     }
   } catch {
-    // Proceed to Tier 2 HTML fallback
+    // Proceed to Tier 2/3 fallback
   }
 
-  // Tier 2 fallback: direct YouTube HTML ytInitialData extraction if Innertube returned empty or failed
+  // Tier 2 & 3 fallback: YouTube HTML ytInitialData + Piped API
   if (videos.length === 0) {
     const q =
       category === 'Live'
@@ -387,7 +381,7 @@ youtubeRouter.get('/shorts', async (req, res) => {
 
   try {
     const yt = await getInnertube();
-    const shortRes = await withTimeout(yt.search(q, { duration: 'short' as any }), 5500, 'shorts');
+    const shortRes = await withTimeout(yt.search(q, { duration: 'short' as any }), 4500, 'shorts');
 
     for (const item of (shortRes.videos || shortRes.results || []).slice(0, 14)) {
       const mapped = mapInnertubeShortNode(item);
@@ -397,7 +391,7 @@ youtubeRouter.get('/shorts', async (req, res) => {
       }
     }
   } catch {
-    // Proceed to Tier 2 HTML fallback
+    // Proceed to Tier 2/3 fallback
   }
 
   if (shorts.length === 0) {
@@ -451,7 +445,7 @@ youtubeRouter.get('/search', async (req, res) => {
     if (filter === 'shorts') searchOptions.duration = 'short';
     if (filter === 'long') searchOptions.duration = 'long';
 
-    const searchRes = await withTimeout(yt.search(effectiveQuery, searchOptions), 5500, 'search');
+    const searchRes = await withTimeout(yt.search(effectiveQuery, searchOptions), 4500, 'search');
 
     for (const item of (searchRes.videos || searchRes.results || []).slice(0, 20)) {
       if (filter === 'shorts') {
@@ -473,7 +467,7 @@ youtubeRouter.get('/search', async (req, res) => {
       }
     }
   } catch {
-    // Proceed to Tier 2 HTML fallback
+    // Proceed to Tier 2/3 fallback
   }
 
   if ((filter === 'shorts' && shorts.length === 0) || (filter !== 'shorts' && videos.length === 0)) {
@@ -547,7 +541,7 @@ youtubeRouter.get('/video/:id', async (req, res) => {
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 650)),
     ]);
     const [infoResult, commentsResult] = await Promise.allSettled([
-      withTimeout(yt.getInfo(videoId), 5500, 'video:getInfo'),
+      withTimeout(yt.getInfo(videoId), 4500, 'video:getInfo'),
       commentsWithTimeout,
     ]);
 
@@ -618,7 +612,7 @@ youtubeRouter.get('/video/:id', async (req, res) => {
       channelName: ownerName,
       channelAvatar: ownerAvatar,
       channelVerified: ownerVerified,
-      thumbnail: `https://i.ytimg.com/vi/${videoId}/hq720.jpg`,
+      thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       durationSeconds: info.basic_info?.duration || 0,
       views,
       liveViewers: isLive ? views : undefined,
@@ -697,7 +691,7 @@ youtubeRouter.get('/video/:id', async (req, res) => {
     res.json(payload);
     return;
   } catch {
-    // Tier 2 fallback: YouTube oEmbed + related search when cloud IPs restrict full getInfo
+    // Tier 2/3 fallback: YouTube oEmbed + related search
   }
 
   try {
@@ -746,7 +740,7 @@ youtubeRouter.get('/video/:id', async (req, res) => {
         channelId: ownerId,
         channelName: ownerName,
         channelVerified: false,
-        thumbnail: oembed.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hq720.jpg`,
+        thumbnail: oembed.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         durationSeconds: 0,
         views: 0,
         uploadedAt: 'Recently',
@@ -793,8 +787,8 @@ youtubeRouter.get('/livechat/:id', async (req, res) => {
   }
   try {
     const yt = await getInnertube();
-    const info = await withTimeout(yt.getInfo(videoId), 4500, 'livechat:getInfo');
-    const messages = await collectRealLiveChat(info, 15, 2200);
+    const info = await withTimeout(yt.getInfo(videoId), 4000, 'livechat:getInfo');
+    const messages = await collectRealLiveChat(info, 15, 2000);
     res.json({ messages });
   } catch {
     res.json({ messages: [] });
@@ -819,7 +813,7 @@ youtubeRouter.get('/channel/:id', async (req, res) => {
 
   try {
     const yt = await getInnertube();
-    const ch = await withTimeout(yt.getChannel(channelId), 5500, 'channel:getChannel');
+    const ch = await withTimeout(yt.getChannel(channelId), 4500, 'channel:getChannel');
     const name = ch.metadata?.title || 'YouTube Channel';
     const avatarUrl = ch.metadata?.avatar?.[0]?.url || undefined;
     const description = ch.metadata?.description || '';

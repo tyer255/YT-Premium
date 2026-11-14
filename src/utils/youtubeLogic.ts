@@ -419,6 +419,109 @@ export function getBackLabelForView(view?: string): string {
   }
 }
 
+export const CATEGORY_SEARCH_QUERIES: Record<string, string> = {
+  All: 'minimalist desk setup 4k documentary tech review',
+  Tech: 'tech review desk setup hardware 2026 4k',
+  Coding: 'software engineering rust typescript system design benchmark',
+  Gaming: 'open world rpg gameplay unreal engine 5 review 4k',
+  Podcasts: 'engineering design podcast full episode interview',
+  Science: 'james webb space telescope astrophysics documentary 4k',
+  Cooking: 'japanese street food ramen mastery documentary 4k',
+  Travel: 'swiss alps scenic drive 4k drone documentary',
+  Cars: 'electric grand tourer coastal highway review 4k',
+  Filmmaking: 'cinema camera vintage lens cinematography breakdown',
+  'Recently uploaded': 'new tech science documentary 2026',
+};
+
+export function extractYouTubeIdFromUrl(urlOrId: string | undefined | null): string {
+  if (!urlOrId || typeof urlOrId !== 'string') return '';
+  const trimmed = urlOrId.trim();
+  if (isRealYouTubeId(trimmed)) return trimmed;
+  const vMatch = trimmed.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+  if (vMatch?.[1]) return vMatch[1];
+  const pathMatch = trimmed.match(/\/(?:shorts|watch|embed|v)\/([a-zA-Z0-9_-]{11})/);
+  if (pathMatch?.[1]) return pathMatch[1];
+  return '';
+}
+
+export function mapPipedSearchItems(
+  items: any[],
+  options: MapVideoOptions = {}
+): { videos: Video[]; shorts: ShortItem[]; channels: Channel[] } {
+  const videos: Video[] = [];
+  const shorts: ShortItem[] = [];
+  const channels = new Map<string, Channel>();
+
+  if (!Array.isArray(items)) {
+    return { videos, shorts, channels: [] };
+  }
+
+  const max = options.max ?? 16;
+
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    if (videos.length >= max && (!options.forceShort || shorts.length >= max)) break;
+
+    const id = extractYouTubeIdFromUrl(item.url || item.id);
+    if (!isRealYouTubeId(id)) continue;
+
+    const title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!title) continue;
+
+    const authorName =
+      typeof item.uploaderName === 'string' && item.uploaderName.trim()
+        ? item.uploaderName.trim()
+        : 'YouTube Creator';
+
+    let authorId = `ch_${authorName.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+    if (typeof item.uploaderUrl === 'string') {
+      const chMatch = item.uploaderUrl.match(/\/channel\/([^/?#]+)/);
+      if (chMatch?.[1]) authorId = chMatch[1];
+    }
+
+    const durationSec = typeof item.duration === 'number' && item.duration > 0 ? item.duration : 0;
+    const isLive = Boolean(options.forceLive || item.duration === -1 || item.isLive);
+    const views = typeof item.views === 'number' && item.views >= 0 ? item.views : 0;
+
+    const normalized = {
+      id,
+      title,
+      author: {
+        id: authorId,
+        name: authorName,
+        thumbnails: item.uploaderAvatar ? [{ url: item.uploaderAvatar }] : [],
+        is_verified: Boolean(item.uploaderVerified),
+      },
+      duration: { seconds: durationSec },
+      view_count: String(views),
+      published: item.uploadedDate || (isLive ? 'Streaming live now' : 'Recently'),
+      thumbnails: [{ url: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` }],
+      is_live: isLive,
+      description_snippet: item.shortDescription || '',
+    };
+
+    const treatAsShort = Boolean(
+      options.forceShort || item.isShort || (!isLive && durationSec > 0 && durationSec <= 65 && /#shorts/i.test(title))
+    );
+
+    if (treatAsShort) {
+      const mappedShort = mapInnertubeShortNode(normalized);
+      if (mappedShort && !shorts.some((s) => s.id === mappedShort.short.id)) {
+        shorts.push(mappedShort.short);
+        channels.set(mappedShort.channel.id, mappedShort.channel);
+      }
+    } else {
+      const mapped = mapInnertubeVideoNode(normalized, options);
+      if (mapped && !videos.some((v) => v.id === mapped.video.id)) {
+        videos.push(mapped.video);
+        channels.set(mapped.channel.id, mapped.channel);
+      }
+    }
+  }
+
+  return { videos, shorts, channels: Array.from(channels.values()) };
+}
+
 export function normalizeRawRendererNode(vr: any): any | null {
   if (!vr || typeof vr !== 'object') return null;
   const id = typeof vr.videoId === 'string' ? vr.videoId : '';
@@ -465,7 +568,7 @@ export function normalizeRawRendererNode(vr: any): any | null {
     '';
 
   const thumbs = vr.thumbnail?.thumbnails || [];
-  const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${id}/hq720.jpg`;
+  const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 
   return {
     id,
