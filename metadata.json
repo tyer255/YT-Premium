@@ -1,0 +1,6 @@
+{
+  "name": "YouTube",
+  "description": "Watch, share, and subscribe to channels across Home, Shorts, Subscriptions, and your personal video library.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

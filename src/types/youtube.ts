@@ -1,0 +1,152 @@
+export type ThemeMode = 'light' | 'dark';
+
+export type NavView =
+  | 'home'
+  | 'shorts'
+  | 'subscriptions'
+  | 'history'
+  | 'playlists'
+  | 'watch_later'
+  | 'liked'
+  | 'watch'
+  | 'search'
+  | 'channel'
+  | 'settings';
+
+export type ReactionType = 'like' | 'dislike' | null;
+
+export interface Channel {
+  id: string;
+  name: string;
+  handle: string;
+  verified: boolean;
+  subscribers: number;
+  avatarUrl?: string;
+  avatarBg: string;
+  avatarText: string;
+  avatarAccent: string;
+  bannerGradient: string;
+  description: string;
+  joinedDate: string;
+  totalViews: string;
+}
+
+export interface VideoChapter {
+  time: string;
+  title: string;
+}
+
+export interface Video {
+  id: string;
+  title: string;
+  channelId: string;
+  channelName?: string;
+  channelAvatar?: string;
+  channelVerified?: boolean;
+  thumbnail: string;
+  durationSeconds: number;
+  views: number;
+  uploadedAt: string;
+  uploadedTimestamp: number;
+  category: string;
+  tags: string[];
+  description: string;
+  likes: number;
+  chapters: VideoChapter[];
+  captions: string[];
+  isLive?: boolean;
+  liveViewers?: number;
+  isShort?: boolean;
+  isMembersOnly?: boolean;
+  memberTier?: string;
+  badges?: string[];
+  isCustomUpload?: boolean;
+}
+
+export interface ShortItem {
+  id: string;
+  title: string;
+  channelId: string;
+  channelName?: string;
+  channelHandle?: string;
+  channelAvatar?: string;
+  channelVerified?: boolean;
+  thumbnail: string;
+  views: number;
+  likes: number;
+  commentCount: number;
+  durationSeconds: number;
+  caption: string;
+  tags: string[];
+}
+
+export interface ReplyItem {
+  id: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar?: string;
+  authorColor: string;
+  text: string;
+  timeAgo: string;
+  likes: number;
+}
+
+export interface CommentItem {
+  id: string;
+  videoId: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar?: string;
+  authorColor: string;
+  text: string;
+  timeAgo: string;
+  timestamp: number;
+  likes: number;
+  isPinned?: boolean;
+  isHearted?: boolean;
+  isMember?: boolean;
+  replies: ReplyItem[];
+}
+
+export interface LiveChatMessage {
+  id: string;
+  authorName: string;
+  authorAvatar?: string;
+  authorColor: string;
+  isMember?: boolean;
+  isModerator?: boolean;
+  text: string;
+  timestamp: string;
+}
+
+export interface MembershipTier {
+  id: string;
+  name: string;
+  priceMonthly: string;
+  perks: string[];
+  badgeColor: string;
+}
+
+export interface Playlist {
+  id: string;
+  title: string;
+  description: string;
+  videoIds: string[];
+  visibility: 'Private' | 'Unlisted' | 'Public';
+  updatedAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  channelId: string;
+  videoId: string;
+  title: string;
+  timeAgo: string;
+  read: boolean;
+}
+
+export interface HistoryEntry {
+  videoId: string;
+  watchedAt: number;
+  progressPercent: number;
+}
