@@ -75,3 +75,17 @@ export function VerifiedBadgeIcon({ className = 'w-3.5 h-3.5' }: { className?: s
     </svg>
   );
 }
+
+export function YouTubeMemberStarIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.24 14.83L12 14.27l-4.24 2.56 1.12-4.82-3.74-3.24 4.93-.42L12 3.8l1.93 4.55 4.93.42-3.74 3.24 1.12 4.82z" />
+    </svg>
+  );
+}
+

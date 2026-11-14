@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Channel } from '../types/youtube';
 
 interface ChannelAvatarProps {
@@ -12,11 +12,15 @@ const SIZE_MAP = {
   sm: 'w-8 h-8 text-xs',
   md: 'w-9 h-9 text-xs',
   lg: 'w-10 h-10 text-sm',
-  xl: 'w-28 h-28 sm:w-40 sm:h-40 text-3xl sm:text-5xl',
+  xl: 'w-28 h-28 sm:w-36 sm:h-36 text-3xl sm:text-5xl',
 };
 
 export function ChannelAvatar({ channel, size = 'md', className = '' }: ChannelAvatarProps) {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [channel.avatarUrl]);
 
   return (
     <div

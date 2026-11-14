@@ -9,10 +9,9 @@ import {
   PlaySquare,
   Radio,
   Share2,
-  Sparkles,
 } from 'lucide-react';
 import { ChannelAvatar } from './ChannelAvatar';
-import { VerifiedBadgeIcon } from './YouTubeIcons';
+import { VerifiedBadgeIcon, YouTubeMemberStarIcon } from './YouTubeIcons';
 import { formatDuration, formatViews } from '../utils/youtubeLogic';
 import type { Channel, Video } from '../types/youtube';
 
@@ -82,9 +81,9 @@ export function VideoCard({
         {hasMembers && (
           <span
             data-testid="members-only-badge"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#e5f6eb] text-[#0f7828] dark:bg-[#0f2f1d] dark:text-[#2ba640] text-[11px] font-semibold leading-none"
+            className="inline-flex items-center gap-1 px-1.5 py-[3px] rounded-[4px] bg-[#f2f2f2] dark:bg-[#272727] text-[#107516] dark:text-[#2ba640] text-[12px] font-medium leading-none"
           >
-            <Sparkles className="w-3 h-3" />
+            <YouTubeMemberStarIcon className="w-3.5 h-3.5 shrink-0" />
             <span>Members only</span>
           </span>
         )}

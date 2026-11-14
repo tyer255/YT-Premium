@@ -17,7 +17,6 @@ import {
   Radio,
   Send,
   Share2,
-  Sparkles,
   ThumbsDown,
   ThumbsUp,
   User,
@@ -27,7 +26,7 @@ import {
 import { VideoPlayer } from './VideoPlayer';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoCard } from './VideoCard';
-import { VerifiedBadgeIcon } from './YouTubeIcons';
+import { VerifiedBadgeIcon, YouTubeMemberStarIcon } from './YouTubeIcons';
 import {
   formatCompactCount,
   formatSubscribers,
@@ -404,39 +403,6 @@ export function WatchView({
       {/* Watch Page Details (hidden when collapsed into Mini Player) */}
       <div className={isMinimized ? 'hidden' : 'block'}>
 
-      {/* Members-Only Banner when video is a membership video */}
-      {video.isMembersOnly && (
-        <div
-          data-testid="watch-members-banner"
-          className="mt-3 rounded-xl px-4 py-3 bg-[#e5f6eb] dark:bg-[#0f2f1d] border border-[#0f7828]/20 dark:border-[#2ba640]/25 flex flex-wrap items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-2.5 text-[#0f7828] dark:text-[#2ba640]">
-            <Sparkles className="w-5 h-5 shrink-0" />
-            <div>
-              <p className="text-sm font-semibold">
-                {isMember
-                  ? `Members-only video · Unlocked with your ${channel.name} membership`
-                  : `Members-only video · Exclusive to ${video.memberTier || 'Channel Members'}`}
-              </p>
-              <p className="text-xs opacity-85">
-                {isMember
-                  ? 'Thank you for supporting this channel as a member.'
-                  : `Join ${channel.name} to unlock full member perks, loyalty badges, and bonus streams.`}
-              </p>
-            </div>
-          </div>
-          {!isMember && (
-            <button
-              type="button"
-              onClick={() => onOpenMembership(channel.id)}
-              className="h-8 px-4 rounded-full bg-[#0f7828] hover:bg-[#0b5c1e] text-white text-xs font-semibold shrink-0"
-            >
-              Join this channel
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Badges + Title */}
       <div className="mt-3">
         {(video.isLive || video.isMembersOnly) && (
@@ -448,8 +414,11 @@ export function WatchView({
               </span>
             )}
             {video.isMembersOnly && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#e5f6eb] text-[#0f7828] dark:bg-[#0f2f1d] dark:text-[#2ba640] text-xs font-semibold">
-                <Sparkles className="w-3 h-3" />
+              <span
+                data-testid="watch-members-banner"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#f2f2f2] dark:bg-[#272727] text-[#107516] dark:text-[#2ba640] text-xs font-medium"
+              >
+                <YouTubeMemberStarIcon className="w-3.5 h-3.5 shrink-0" />
                 <span>Members only</span>
               </span>
             )}
@@ -460,12 +429,13 @@ export function WatchView({
         </h1>
       </div>
 
-      {/* Channel Info + Join & Subscribe + Action Buttons (Strictly NO Download button!) */}
+      {/* Channel Info + Join (only if channel genuinely has membership!) & Subscribe + Action Buttons */}
       <div className="mt-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:flex-initial">
             <button
               type="button"
+              data-testid="watch-channel-avatar"
               onClick={() => onOpenChannel(channel.id)}
               className="rounded-full shrink-0"
               aria-label={`Open channel ${channel.name}`}
@@ -475,6 +445,7 @@ export function WatchView({
             <div className="min-w-0 flex-1 mr-1">
               <button
                 type="button"
+                data-testid="watch-channel-name"
                 onClick={() => onOpenChannel(channel.id)}
                 className="flex items-center gap-1 text-base font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline max-w-full"
               >
@@ -482,30 +453,28 @@ export function WatchView({
                 {channel.verified && <VerifiedBadgeIcon className="w-3.5 h-3.5 text-[#606060] dark:text-[#aaa] shrink-0" />}
               </button>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] tabular-nums">
-                {formatSubscribers(isSubscribed ? channel.subscribers + 1 : channel.subscribers)}
+                {formatSubscribers(channel.subscribers)}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Join Channel Membership Button */}
-            <button
-              type="button"
-              data-testid="watch-join-button"
-              onClick={() => onOpenMembership(channel.id)}
-              className={`h-9 px-3.5 rounded-full text-sm font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
-                isMember
-                  ? 'border-[#0f7828]/40 bg-[#e5f6eb] text-[#0f7828] dark:bg-[#0f2f1d] dark:text-[#2ba640] dark:border-[#2ba640]/40'
-                  : 'border-black/15 dark:border-white/20 hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
-              }`}
-            >
-              {isMember ? <Check className="w-4 h-4" /> : <Sparkles className="w-4 h-4 text-[#0f7828] dark:text-[#2ba640]" />}
-              <span>{isMember ? 'Member' : 'Join'}</span>
-            </button>
+            {/* Join Channel Membership Button — strictly shown ONLY when channel genuinely has membership enabled */}
+            {Boolean(channel.hasMembership || video.isMembersOnly) && (
+              <button
+                type="button"
+                data-testid="watch-join-button"
+                onClick={() => onOpenMembership(channel.id)}
+                className="h-9 px-4 rounded-full text-sm font-medium bg-[#f2f2f2] hover:bg-[#e5e5e5] dark:bg-[#272727] dark:hover:bg-[#3f3f3f] text-[#0f0f0f] dark:text-[#f1f1f1] transition-colors whitespace-nowrap shrink-0"
+              >
+                {isMember ? 'Perks' : 'Join'}
+              </button>
+            )}
 
             {/* Subscribe Button */}
             <button
               type="button"
+              data-testid="watch-subscribe-button"
               onClick={() => onToggleSubscribe(channel.id)}
               className={`h-9 px-4 rounded-full text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                 isSubscribed

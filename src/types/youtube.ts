@@ -15,6 +15,11 @@ export type NavView =
 
 export type ReactionType = 'like' | 'dislike' | null;
 
+export interface ChannelLink {
+  title: string;
+  url: string;
+}
+
 export interface Channel {
   id: string;
   name: string;
@@ -22,6 +27,7 @@ export interface Channel {
   verified: boolean;
   subscribers: number;
   avatarUrl?: string;
+  bannerUrl?: string;
   avatarBg: string;
   avatarText: string;
   avatarAccent: string;
@@ -29,6 +35,23 @@ export interface Channel {
   description: string;
   joinedDate: string;
   totalViews: string;
+  videoCountText?: string;
+  country?: string;
+  canonicalUrl?: string;
+  links?: ChannelLink[];
+  hasMembership?: boolean;
+}
+
+export interface ChannelPlaylist {
+  id: string;
+  title: string;
+  thumbnail: string;
+  videoCountText: string;
+  firstVideoId?: string;
+  channelId: string;
+  channelName: string;
+  subtitle?: string;
+  updatedAt?: string;
 }
 
 export interface VideoChapter {
@@ -38,6 +61,7 @@ export interface VideoChapter {
 
 export interface Video {
   id: string;
+  playableVideoId?: string;
   title: string;
   channelId: string;
   channelName?: string;
@@ -55,6 +79,8 @@ export interface Video {
   chapters: VideoChapter[];
   captions: string[];
   isLive?: boolean;
+  isUpcoming?: boolean;
+  isPastLive?: boolean;
   liveViewers?: number;
   isShort?: boolean;
   isMembersOnly?: boolean;

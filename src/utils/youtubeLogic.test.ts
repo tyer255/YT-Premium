@@ -18,6 +18,8 @@ import {
   extractVideosFromYouTubeHtml,
   extractYouTubeIdFromUrl,
   mapPipedSearchItems,
+  mapInnertubeChannelNode,
+  mapInnertubePlaylistNode,
 } from './youtubeLogic';
 import type { CommentItem, Video } from '../types/youtube';
 
@@ -329,3 +331,123 @@ test('maps Piped API search items into typed Video, ShortItem, and Channel objec
   assert.equal(mapped.shorts[0].id, 'fN_iiDCxjPo');
   assert.equal(mapped.channels.length, 2);
 });
+
+test('maps Innertube Channel search nodes, LockupView channel videos, and LockupView playlists accurately', () => {
+  const rawChannelNode = {
+    type: 'Channel',
+    id: 'UCBJycsmduvYEL83R_U4JriQ',
+    author: {
+      id: 'UCBJycsmduvYEL83R_U4JriQ',
+      name: 'Marques Brownlee',
+      thumbnails: [{ url: '//yt3.ggpht.com/avatar176.jpg' }],
+      is_verified: true,
+      endpoint: {
+        payload: {
+          browseId: 'UCBJycsmduvYEL83R_U4JriQ',
+          canonicalBaseUrl: '/@mkbhd',
+        },
+      },
+    },
+    subscriber_count: { toString: () => '@mkbhd' },
+    video_count: { toString: () => '21.4M subscribers' },
+    description_snippet: { text: 'MKBHD: Quality Tech Videos' },
+  };
+
+  const ch = mapInnertubeChannelNode(rawChannelNode);
+  assert.ok(ch);
+  assert.equal(ch.id, 'UCBJycsmduvYEL83R_U4JriQ');
+  assert.equal(ch.name, 'Marques Brownlee');
+  assert.equal(ch.handle, '@mkbhd');
+  assert.equal(ch.subscribers, 21400000);
+  assert.equal(ch.verified, true);
+  assert.equal(ch.avatarUrl, 'https://yt3.ggpht.com/avatar176.jpg');
+
+  // LockupView video item from ch.getVideos() / ch.getLiveStreams()
+  const lockupVideoNode = {
+    type: 'LockupView',
+    content_id: '49-rK7SAfQk',
+    content_image: {
+      image: [{ url: 'https://i.ytimg.com/vi/49-rK7SAfQk/hq720.jpg' }],
+      overlays: [
+        {
+          badges: [{ text: '41:41' }],
+        },
+      ],
+    },
+    metadata: {
+      title: { text: '5 New Phone Updates + Giveaway Update!' },
+      metadata: {
+        metadata_rows: [
+          {
+            metadata_parts: [
+              { text: { text: '946K views' } },
+              { text: { text: 'Streamed 2 months ago' } },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const mappedLockup = mapInnertubeVideoNode(lockupVideoNode, { channel: ch });
+  assert.ok(mappedLockup);
+  assert.equal(mappedLockup.video.id, '49-rK7SAfQk');
+  assert.equal(mappedLockup.video.title, '5 New Phone Updates + Giveaway Update!');
+  assert.equal(mappedLockup.video.durationSeconds, 2501);
+  assert.equal(mappedLockup.video.views, 946000);
+  assert.equal(mappedLockup.video.uploadedAt, 'Streamed 2 months ago');
+  assert.equal(mappedLockup.video.isPastLive, true);
+  assert.equal(mappedLockup.video.channelId, 'UCBJycsmduvYEL83R_U4JriQ');
+
+  // ShortsLockupView from ch.getShorts()
+  const channelShortNode = {
+    type: 'ShortsLockupView',
+    entity_id: 'shorts-shelf-item-ai1gIWacf0I',
+    accessibility_text: 'This can SEE Sound!, 2.7 million views - play Short',
+    thumbnail_view_model: {
+      image: [{ url: 'https://i.ytimg.com/vi/ai1gIWacf0I/oardefault.jpg' }],
+    },
+  };
+  const mappedShort = mapInnertubeShortNode(channelShortNode, ch);
+  assert.ok(mappedShort);
+  assert.equal(mappedShort.short.id, 'ai1gIWacf0I');
+  assert.equal(mappedShort.short.title, 'This can SEE Sound!');
+  assert.equal(mappedShort.short.views, 2700000);
+  assert.equal(mappedShort.short.channelId, 'UCBJycsmduvYEL83R_U4JriQ');
+
+  // LockupView playlist from ch.getPlaylists()
+  const lockupPlaylistNode = {
+    type: 'LockupView',
+    content_id: 'PLBsP89CPrMeNIuvr9j3_EQaMwaNJ6rhuQ',
+    content_image: {
+      primary_thumbnail: {
+        image: [{ url: 'https://i.ytimg.com/vi/ifI_fwg55k8/hqdefault.jpg' }],
+        overlays: [{ badges: [{ text: '5 episodes' }] }],
+      },
+    },
+    metadata: {
+      title: { text: 'Retro Tech S2' },
+    },
+  };
+  const mappedPl = mapInnertubePlaylistNode(lockupPlaylistNode, ch);
+  assert.ok(mappedPl);
+  assert.equal(mappedPl.id, 'PLBsP89CPrMeNIuvr9j3_EQaMwaNJ6rhuQ');
+  assert.equal(mappedPl.title, 'Retro Tech S2');
+  assert.equal(mappedPl.videoCountText, '5 episodes');
+  assert.equal(mappedPl.firstVideoId, 'ifI_fwg55k8');
+
+  // Verify non-membership videos do NOT set hasMembership or isMembersOnly
+  assert.equal(mappedLockup.video.isMembersOnly, false);
+  assert.equal(mappedLockup.channel.hasMembership, false);
+
+  // Verify UUMO playlist items with forceMembersOnly set isMembersOnly and channel.hasMembership
+  const uumoMapped = mapInnertubeVideoNode(lockupVideoNode, {
+    channel: ch,
+    category: 'Members only',
+    forceMembersOnly: true,
+  });
+  assert.ok(uumoMapped);
+  assert.equal(uumoMapped.video.isMembersOnly, true);
+  assert.equal(uumoMapped.channel.hasMembership, true);
+});
+

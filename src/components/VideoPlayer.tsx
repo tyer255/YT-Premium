@@ -92,7 +92,7 @@ export function VideoPlayer({
           if (typeof data.info.duration === 'number' && data.info.duration > 0) {
             setIframeDuration(Math.round(data.info.duration));
           }
-          if (typeof data.info.currentTime === 'number') {
+          if (typeof data.info.currentTime === 'number' && isPlayingRef.current) {
             const sec = data.info.currentTime;
             timeRef.current = sec;
             lastExternalTimeRef.current = sec;
@@ -112,9 +112,12 @@ export function VideoPlayer({
           if (typeof data.info.playerState === 'number') {
             if (data.info.playerState === 1) {
               setIframePlayingConfirmed(true);
-              if (!isPlayingRef.current) onPlayingChange(true);
-            } else if (data.info.playerState === 2 && isPlayingRef.current) {
-              onPlayingChange(false);
+              if (!isPlayingRef.current) {
+                iframeRef.current?.contentWindow?.postMessage(
+                  JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }),
+                  '*'
+                );
+              }
             } else if (data.info.playerState === 0) {
               onPlayingChange(false);
               onEnded();
@@ -123,9 +126,12 @@ export function VideoPlayer({
         } else if (data.event === 'onStateChange' && typeof data.info === 'number') {
           if (data.info === 1) {
             setIframePlayingConfirmed(true);
-            onPlayingChange(true);
-          } else if (data.info === 2) {
-            onPlayingChange(false);
+            if (!isPlayingRef.current) {
+              iframeRef.current?.contentWindow?.postMessage(
+                JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }),
+                '*'
+              );
+            }
           } else if (data.info === 0) {
             onPlayingChange(false);
             onEnded();
@@ -138,9 +144,9 @@ export function VideoPlayer({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [isRealYT, video.isLive, video.durationSeconds, onTimeUpdate, onPlayingChange, onEnded]);
+  }, [isRealYT, video.isLive, video.durationSeconds, effectiveDuration, onTimeUpdate, onPlayingChange, onEnded]);
 
-  // Sync play/pause state to the chromeless YouTube iframe
+  // Sync play/pause state to the chromeless YouTube iframe (including across Mini Player transitions)
   useEffect(() => {
     if (!isRealYT || !iframeRef.current?.contentWindow) return;
     iframeRef.current.contentWindow.postMessage(
@@ -151,7 +157,7 @@ export function VideoPlayer({
       }),
       '*'
     );
-  }, [isPlaying, isRealYT]);
+  }, [isPlaying, isMinimized, isRealYT]);
 
   // Sync mute & volume state to the chromeless YouTube iframe
   useEffect(() => {
@@ -422,9 +428,13 @@ export function VideoPlayer({
   const bufferedPct = video.isLive ? 100 : Math.min(100, progressPct + 18);
 
   const originParam = typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
+  const effectiveStreamId =
+    video.playableVideoId && isRealYouTubeId(video.playableVideoId)
+      ? video.playableVideoId
+      : video.id;
   // Chromeless YouTube embed: controls=0, modestbranding=1, rel=0, iv_load_policy=3, fs=0, disablekb=1
   // Eliminates internal Share button, Watch Later clock, More Videos box, YouTube logo, and floating timeline
-  const embedUrl = `https://www.youtube.com/embed/${video.id}?autoplay=1&controls=0&modestbranding=1&rel=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&enablejsapi=1${originParam}`;
+  const embedUrl = `https://www.youtube.com/embed/${effectiveStreamId}?autoplay=1&controls=0&modestbranding=1&rel=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&enablejsapi=1${originParam}`;
 
   return (
     <div
@@ -438,7 +448,7 @@ export function VideoPlayer({
         <>
           <iframe
             ref={iframeRef}
-            key={video.id}
+            key={effectiveStreamId}
             src={embedUrl}
             title={video.title}
             data-testid="youtube-embed-iframe"
@@ -460,12 +470,14 @@ export function VideoPlayer({
                 }),
                 '*'
               );
-              if (isPlayingRef.current) {
-                win.postMessage(
-                  JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
-                  '*'
-                );
-              }
+              win.postMessage(
+                JSON.stringify({
+                  event: 'command',
+                  func: isPlayingRef.current ? 'playVideo' : 'pauseVideo',
+                  args: [],
+                }),
+                '*'
+              );
             }}
             className="absolute -top-14 -bottom-14 left-0 right-0 z-10 w-full h-[calc(100%+112px)] border-0 pointer-events-none scale-[1.04]"
           />

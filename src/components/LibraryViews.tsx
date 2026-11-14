@@ -1,23 +1,39 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  BellRing,
   Check,
   Clock,
+  ExternalLink,
+  Globe,
+  Info,
   ListVideo,
+  Loader2,
   PauseCircle,
   Play,
   Plus,
+  Radio,
   Search,
   Shuffle,
-  Sparkles,
   Trash2,
+  TrendingUp,
+  Users,
+  Video as VideoIcon,
   X,
 } from 'lucide-react';
 import { VideoCard } from './VideoCard';
 import { ChannelAvatar } from './ChannelAvatar';
-import { VerifiedBadgeIcon } from './YouTubeIcons';
-import { CATEGORY_CHIPS, MEMBERSHIP_TIERS } from '../constants/youtubeConfig';
+import { VerifiedBadgeIcon, YouTubeMemberStarIcon } from './YouTubeIcons';
+import { CATEGORY_CHIPS } from '../constants/youtubeConfig';
 import { formatDuration, formatSubscribers, formatViews } from '../utils/youtubeLogic';
-import type { Channel, HistoryEntry, Playlist, ShortItem, ThemeMode, Video } from '../types/youtube';
+import type {
+  Channel,
+  ChannelPlaylist,
+  HistoryEntry,
+  Playlist,
+  ShortItem,
+  ThemeMode,
+  Video,
+} from '../types/youtube';
 
 interface SharedCardHandlers {
   watchLaterIds: string[];
@@ -517,27 +533,50 @@ export function SearchView({
   query,
   videos,
   channels,
+  matchedChannels = [],
+  subscribedChannelIds = [],
+  onToggleSubscribe,
   isSearching = false,
   handlers,
 }: {
   query: string;
   videos: Video[];
   channels: Channel[];
+  matchedChannels?: Channel[];
+  subscribedChannelIds?: string[];
+  onToggleSubscribe?: (channelId: string) => void;
   isSearching?: boolean;
   handlers: SharedCardHandlers;
 }) {
   const [categoryFilter, setCategoryFilter] = useState('All');
+
+  useEffect(() => {
+    setCategoryFilter('All');
+  }, [query]);
+
+  const filterChips = ['All', 'Channels', 'Videos', ...CATEGORY_CHIPS.slice(1, 8)];
+
   const finalList = videos.filter((v) => {
-    if (categoryFilter === 'All') return true;
+    if (categoryFilter === 'Channels') return false;
+    if (categoryFilter === 'All' || categoryFilter === 'Videos') return true;
     if (categoryFilter === 'Live') return Boolean(v.isLive);
     if (categoryFilter === 'Members only') return Boolean(v.isMembersOnly);
     return v.category.toLowerCase() === categoryFilter.toLowerCase();
   });
 
+  const visibleChannels =
+    categoryFilter === 'Channels'
+      ? matchedChannels
+      : categoryFilter === 'All'
+      ? matchedChannels
+          .filter((ch, idx) => idx === 0 || ch.verified || ch.subscribers >= 10_000)
+          .slice(0, 2)
+      : [];
+
   return (
     <div className="px-4 sm:px-6 py-4 max-w-[1100px] mx-auto">
       <div className="flex items-center gap-2 mb-5 overflow-x-auto no-scrollbar">
-        {CATEGORY_CHIPS.slice(0, 9).map((chip) => (
+        {filterChips.map((chip) => (
           <button
             key={chip}
             type="button"
@@ -560,6 +599,17 @@ export function SearchView({
           aria-label="Loading search results"
           className="space-y-4"
         >
+          {/* Channel result shimmer */}
+          <div className="flex items-center gap-5 py-4 border-b border-black/10 dark:border-white/10">
+            <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-full yt-shimmer shrink-0" />
+            <div className="flex-1 space-y-2.5">
+              <div className="h-5 w-48 rounded-md yt-shimmer" />
+              <div className="h-3.5 w-64 rounded-md yt-shimmer" />
+              <div className="h-3 w-80 rounded-md yt-shimmer hidden sm:block" />
+            </div>
+            <div className="h-9 w-28 rounded-full yt-shimmer shrink-0" />
+          </div>
+
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
@@ -589,7 +639,7 @@ export function SearchView({
             </div>
           ))}
         </div>
-      ) : finalList.length === 0 ? (
+      ) : visibleChannels.length === 0 && finalList.length === 0 ? (
         <div className="py-16 text-center">
           <p className="text-lg font-semibold">No results found for “{query}”</p>
           <p className="text-sm text-[#606060] dark:text-[#aaa] mt-1">
@@ -597,42 +647,139 @@ export function SearchView({
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {finalList.map((video) => {
-            const ch = channels.find((c) => c.id === video.channelId) || {
-              id: video.channelId,
-              name: video.channelName || 'YouTube',
-              handle: '@channel',
-              verified: Boolean(video.channelVerified),
-              subscribers: 0,
-              avatarUrl: video.channelAvatar,
-              avatarBg: '#18181b',
-              avatarText: (video.channelName || 'YT').slice(0, 2).toUpperCase(),
-              avatarAccent: '#ef4444',
-              bannerGradient: 'from-zinc-900 to-neutral-900',
-              description: '',
-              joinedDate: '',
-              totalViews: '',
-            };
-            return (
-              <VideoCard
-                key={video.id}
-                video={video}
-                channel={ch}
-                variant="search"
-                isInWatchLater={handlers.watchLaterIds.includes(video.id)}
-                isInQueue={handlers.queueIds.includes(video.id)}
-                onPlay={handlers.onPlayVideo}
-                onOpenChannel={handlers.onOpenChannel}
-                onToggleWatchLater={handlers.onToggleWatchLater}
-                onAddToQueue={handlers.onAddToQueue}
-                onOpenSavePlaylist={handlers.onOpenSavePlaylist}
-                onShare={handlers.onShare}
-                onNotInterested={handlers.onNotInterested}
-                onReport={handlers.onReport}
-              />
-            );
-          })}
+        <div className="space-y-5">
+          {/* Matching Creator Channels Section (Displayed above video results like official YouTube app) */}
+          {visibleChannels.length > 0 && (
+            <div
+              data-testid="search-channels-section"
+              className="divide-y divide-black/10 dark:divide-white/10 border-b border-black/10 dark:border-white/10 pb-2"
+            >
+              {visibleChannels.map((ch) => {
+                const isSub = subscribedChannelIds.includes(ch.id);
+                return (
+                  <div
+                    key={ch.id}
+                    data-testid="search-channel-card"
+                    onClick={() => handlers.onOpenChannel(ch.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handlers.onOpenChannel(ch.id);
+                      }
+                    }}
+                    className="py-4 px-2 sm:px-4 rounded-2xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors flex flex-col sm:flex-row items-center gap-4 sm:gap-6 cursor-pointer"
+                  >
+                    <div className="w-24 sm:w-[360px] flex items-center justify-center shrink-0">
+                      <ChannelAvatar channel={ch} size="xl" className="!w-24 !h-24 sm:!w-32 sm:!h-32" />
+                    </div>
+
+                    <div className="flex-1 min-w-0 text-center sm:text-left">
+                      <div className="flex items-center justify-center sm:justify-start gap-1.5">
+                        <h2
+                          data-testid="search-channel-name"
+                          className="text-lg sm:text-xl font-bold text-[#0f0f0f] dark:text-[#f1f1f1] truncate"
+                        >
+                          {ch.name}
+                        </h2>
+                        {ch.verified && (
+                          <VerifiedBadgeIcon className="w-4 h-4 text-[#606060] dark:text-[#aaa] shrink-0" />
+                        )}
+                      </div>
+
+                      <p
+                        data-testid="search-channel-meta"
+                        className="mt-1 text-xs sm:text-sm text-[#606060] dark:text-[#aaa] tabular-nums"
+                      >
+                        <span>{ch.handle}</span>
+                        {ch.subscribers > 0 && (
+                          <>
+                            <span> · </span>
+                            <span>{formatSubscribers(ch.subscribers)}</span>
+                          </>
+                        )}
+                        {ch.videoCountText && (
+                          <>
+                            <span> · </span>
+                            <span>{ch.videoCountText}</span>
+                          </>
+                        )}
+                      </p>
+
+                      {ch.description && (
+                        <p className="mt-2 text-xs text-[#606060] dark:text-[#aaa] line-clamp-2 max-w-xl">
+                          {ch.description}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="shrink-0 flex items-center gap-2">
+                      {onToggleSubscribe && (
+                        <button
+                          type="button"
+                          data-testid="search-channel-subscribe-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleSubscribe(ch.id);
+                          }}
+                          className={`h-9 px-5 rounded-full text-sm font-semibold flex items-center gap-2 transition-colors ${
+                            isSub
+                              ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                              : 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] hover:bg-[#272727] dark:hover:bg-[#d9d9d9]'
+                          }`}
+                        >
+                          {isSub && <BellRing className="w-4 h-4" />}
+                          <span>{isSub ? 'Subscribed' : 'Subscribe'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Video Results Section */}
+          {finalList.length > 0 && (
+            <div className="space-y-4">
+              {finalList.map((video) => {
+                const ch = channels.find((c) => c.id === video.channelId) || {
+                  id: video.channelId,
+                  name: video.channelName || 'YouTube',
+                  handle: '@channel',
+                  verified: Boolean(video.channelVerified),
+                  subscribers: 0,
+                  avatarUrl: video.channelAvatar,
+                  avatarBg: '#18181b',
+                  avatarText: (video.channelName || 'YT').slice(0, 2).toUpperCase(),
+                  avatarAccent: '#ef4444',
+                  bannerGradient: 'from-zinc-900 to-neutral-900',
+                  description: '',
+                  joinedDate: '',
+                  totalViews: '',
+                };
+                return (
+                  <VideoCard
+                    key={video.id}
+                    video={video}
+                    channel={ch}
+                    variant="search"
+                    isInWatchLater={handlers.watchLaterIds.includes(video.id)}
+                    isInQueue={handlers.queueIds.includes(video.id)}
+                    onPlay={handlers.onPlayVideo}
+                    onOpenChannel={handlers.onOpenChannel}
+                    onToggleWatchLater={handlers.onToggleWatchLater}
+                    onAddToQueue={handlers.onAddToQueue}
+                    onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                    onShare={handlers.onShare}
+                    onNotInterested={handlers.onNotInterested}
+                    onReport={handlers.onReport}
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -643,6 +790,13 @@ export function ChannelView({
   channel,
   videos,
   shorts,
+  liveVideos = [],
+  memberVideos = [],
+  playlists = [],
+  hasMoreVideos = false,
+  isLoadingChannel = false,
+  isLoadingMoreVideos = false,
+  onLoadMoreVideos,
   isSubscribed,
   onToggleSubscribe,
   isMember,
@@ -653,6 +807,13 @@ export function ChannelView({
   channel: Channel;
   videos: Video[];
   shorts: ShortItem[];
+  liveVideos?: Video[];
+  memberVideos?: Video[];
+  playlists?: ChannelPlaylist[];
+  hasMoreVideos?: boolean;
+  isLoadingChannel?: boolean;
+  isLoadingMoreVideos?: boolean;
+  onLoadMoreVideos?: () => void;
   isSubscribed: boolean;
   onToggleSubscribe: (channelId: string) => void;
   isMember: boolean;
@@ -660,63 +821,217 @@ export function ChannelView({
   onOpenShort: (shortId: string) => void;
   handlers: SharedCardHandlers;
 }) {
-  const [tab, setTab] = useState<'Home' | 'Videos' | 'Shorts' | 'Live' | 'Membership' | 'About'>('Home');
-  const chVideos = videos.filter((v) => v.channelId === channel.id);
-  const chShorts = shorts.filter((s) => s.channelId === channel.id);
-  const chLive = chVideos.filter((v) => Boolean(v.isLive));
-  const chMembers = chVideos.filter((v) => Boolean(v.isMembersOnly));
+  const [tab, setTab] = useState<'Home' | 'Videos' | 'Shorts' | 'Live' | 'Membership' | 'Playlists' | 'About'>('Home');
+  const [videoSort, setVideoSort] = useState<'Latest' | 'Popular' | 'Oldest'>('Latest');
+  const [bannerError, setBannerError] = useState(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setTab('Home');
+    setVideoSort('Latest');
+    setBannerError(false);
+  }, [channel.id]);
+
+  // Filter videos and shorts belonging to this channel (by ID or exact name match during canonical ID resolution)
+  const chVideos = videos.filter(
+    (v) =>
+      v.channelId === channel.id ||
+      (channel.name &&
+        v.channelName &&
+        v.channelName.toLowerCase() === channel.name.toLowerCase())
+  );
+
+  const chShorts = shorts.filter(
+    (s) =>
+      s.channelId === channel.id ||
+      (channel.name &&
+        s.channelName &&
+        s.channelName.toLowerCase() === channel.name.toLowerCase())
+  );
+
+  // Genuine members-only videos from the creator's UUMO playlist or official Members-only badge
+  const chMemberVideos =
+    memberVideos.length > 0
+      ? memberVideos
+      : chVideos.filter((v) => Boolean(v.isMembersOnly));
+  const hasChannelMembership = Boolean(channel.hasMembership || chMemberVideos.length > 0);
+  const channelTabs: Array<'Home' | 'Videos' | 'Shorts' | 'Live' | 'Membership' | 'Playlists' | 'About'> =
+    hasChannelMembership
+      ? ['Home', 'Videos', 'Shorts', 'Live', 'Membership', 'Playlists', 'About']
+      : ['Home', 'Videos', 'Shorts', 'Live', 'Playlists', 'About'];
+
+  // Combine dedicated live stream tab items with any live/past-live/upcoming videos in chVideos
+  const combinedLiveMap = new Map<string, Video>();
+  for (const lv of liveVideos) {
+    combinedLiveMap.set(lv.id, lv);
+  }
+  for (const v of chVideos) {
+    if (v.isLive || v.isPastLive || v.isUpcoming) {
+      if (!combinedLiveMap.has(v.id)) {
+        combinedLiveMap.set(v.id, v);
+      }
+    }
+  }
+  const chLive = Array.from(combinedLiveMap.values());
+
+  // Sort channel videos for the Videos tab while preserving chronological order on Latest
+  const sortedChVideos = [...chVideos];
+  if (videoSort === 'Popular') {
+    sortedChVideos.sort((a, b) => b.views - a.views);
+  } else if (videoSort === 'Oldest') {
+    sortedChVideos.reverse();
+  }
+
+  // Infinite scroll IntersectionObserver for the Videos tab
+  useEffect(() => {
+    if (tab !== 'Videos' || !hasMoreVideos || isLoadingMoreVideos || !onLoadMoreVideos || videoSort !== 'Latest') {
+      return;
+    }
+    const node = loadMoreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          onLoadMoreVideos();
+        }
+      },
+      { rootMargin: '320px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [tab, hasMoreVideos, isLoadingMoreVideos, onLoadMoreVideos, videoSort, chVideos.length]);
+
+  const videoCountDisplay =
+    channel.videoCountText || `${chVideos.length} ${chVideos.length === 1 ? 'video' : 'videos'}`;
 
   return (
-    <div className="max-w-[1380px] mx-auto px-4 sm:px-6 pb-10">
-      <div className={`h-32 sm:h-48 w-full rounded-2xl bg-gradient-to-r ${channel.bannerGradient} mt-2`} />
+    <div data-testid="channel-profile-page" className="max-w-[1380px] mx-auto px-4 sm:px-6 pb-14">
+      {/* Channel Banner */}
+      <div
+        className={`h-32 sm:h-48 md:h-52 w-full rounded-2xl overflow-hidden bg-gradient-to-r ${channel.bannerGradient} mt-2 relative`}
+      >
+        {channel.bannerUrl && !bannerError && (
+          <img
+            src={channel.bannerUrl}
+            alt={`${channel.name} banner`}
+            referrerPolicy="no-referrer"
+            onError={() => setBannerError(true)}
+            className="w-full h-full object-cover"
+          />
+        )}
+      </div>
 
+      {/* Channel Header Info */}
       <div className="mt-5 flex flex-col sm:flex-row sm:items-center gap-5">
         <ChannelAvatar channel={channel} size="xl" />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl sm:text-4xl font-bold truncate">{channel.name}</h1>
-            {channel.verified && <VerifiedBadgeIcon className="w-5 h-5 text-[#606060] dark:text-[#aaa] shrink-0" />}
+            <h1
+              data-testid="channel-profile-name"
+              className="text-2xl sm:text-4xl font-bold truncate"
+            >
+              {channel.name}
+            </h1>
+            {channel.verified && (
+              <VerifiedBadgeIcon className="w-5 h-5 text-[#606060] dark:text-[#aaa] shrink-0" />
+            )}
           </div>
-          <p className="mt-1 text-sm text-[#606060] dark:text-[#aaa] tabular-nums">
-            {channel.handle} · {formatSubscribers(isSubscribed ? channel.subscribers + 1 : channel.subscribers)} ·{' '}
-            {chVideos.length} videos
+
+          <p
+            data-testid="channel-profile-meta"
+            className="mt-1 text-sm text-[#606060] dark:text-[#aaa] tabular-nums"
+          >
+            <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">{channel.handle}</span>
+            {channel.subscribers > 0 && (
+              <>
+                <span> · </span>
+                <span>{formatSubscribers(channel.subscribers)}</span>
+              </>
+            )}
+            <span> · </span>
+            <span>{videoCountDisplay}</span>
           </p>
-          <p className="mt-2 text-sm text-[#606060] dark:text-[#aaa] line-clamp-2 max-w-2xl">
-            {channel.description}
-          </p>
-          <div className="mt-3 flex items-center gap-2.5">
+
+          {channel.description && (
+            <div className="mt-2 flex items-baseline gap-1 max-w-2xl">
+              <p className="text-sm text-[#606060] dark:text-[#aaa] line-clamp-1">
+                {channel.description}
+              </p>
+              <button
+                type="button"
+                onClick={() => setTab('About')}
+                className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline shrink-0"
+              >
+                ...more
+              </button>
+            </div>
+          )}
+
+          {channel.links && channel.links.length > 0 && (
+            <div className="mt-1.5 flex items-center gap-2 text-xs text-[#065fd4] dark:text-[#3ea6ff]">
+              <a
+                href={channel.links[0].url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:underline font-medium truncate max-w-xs"
+              >
+                {channel.links[0].url.replace(/^https?:\/\/(www\.)?/, '')}
+              </a>
+              {channel.links.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setTab('About')}
+                  className="text-[#606060] dark:text-[#aaa] hover:underline font-medium"
+                >
+                  and {channel.links.length - 1} more {channel.links.length - 1 === 1 ? 'link' : 'links'}
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="mt-3.5 flex items-center gap-2.5">
             <button
               type="button"
+              data-testid="channel-subscribe-button"
               onClick={() => onToggleSubscribe(channel.id)}
-              className={`h-9 px-5 rounded-full text-sm font-semibold transition-colors ${
+              className={`h-9 px-5 rounded-full text-sm font-semibold flex items-center gap-2 transition-colors ${
                 isSubscribed
-                  ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
-                  : 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f]'
+                  ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                  : 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] hover:bg-[#272727] dark:hover:bg-[#d9d9d9]'
               }`}
             >
-              {isSubscribed ? 'Subscribed' : 'Subscribe'}
+              {isSubscribed && <BellRing className="w-4 h-4" />}
+              <span>{isSubscribed ? 'Subscribed' : 'Subscribe'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onOpenMembership(channel.id)}
-              className={`h-9 px-5 rounded-full text-sm font-semibold flex items-center gap-1.5 border transition-colors ${
-                isMember
-                  ? 'border-[#0f7828]/40 bg-[#e5f6eb] text-[#0f7828] dark:bg-[#0f2f1d] dark:text-[#2ba640]'
-                  : 'border-black/15 dark:border-white/20 hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
-              }`}
-            >
-              {isMember ? <Check className="w-4 h-4" /> : <Sparkles className="w-4 h-4 text-[#0f7828] dark:text-[#2ba640]" />}
-              <span>{isMember ? 'Member' : 'Join'}</span>
-            </button>
+
+            {hasChannelMembership && (
+              <button
+                type="button"
+                data-testid="channel-join-button"
+                onClick={() => onOpenMembership(channel.id)}
+                className="h-9 px-5 rounded-full text-sm font-medium bg-[#f2f2f2] hover:bg-[#e5e5e5] dark:bg-[#272727] dark:hover:bg-[#3f3f3f] text-[#0f0f0f] dark:text-[#f1f1f1] transition-colors whitespace-nowrap shrink-0"
+              >
+                {isMember ? 'Perks' : 'Join'}
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      <div className="mt-6 border-b border-black/10 dark:border-white/10 flex items-center gap-6 overflow-x-auto no-scrollbar">
-        {(['Home', 'Videos', 'Shorts', 'Live', 'Membership', 'About'] as const).map((t) => (
+      {/* Complete YouTube Channel Navigation Tabs */}
+      <div
+        role="tablist"
+        aria-label="Channel sections"
+        className="mt-6 border-b border-black/10 dark:border-white/10 flex items-center gap-6 overflow-x-auto no-scrollbar"
+      >
+        {channelTabs.map((t) => (
           <button
             key={t}
             type="button"
+            role="tab"
+            aria-selected={tab === t}
+            data-testid={`channel-tab-${t.toLowerCase()}`}
             onClick={() => setTab(t)}
             className={`pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
               tab === t
@@ -729,147 +1044,636 @@ export function ChannelView({
         ))}
       </div>
 
+      {/* Tab Content */}
       <div className="mt-6">
-        {(tab === 'Home' || tab === 'Videos') && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-            {chVideos.length === 0 ? (
-              <p className="text-sm text-[#606060] dark:text-[#aaa]">No uploaded videos loaded for this channel yet.</p>
-            ) : (
-              chVideos.map((v) => (
-                <VideoCard
-                  key={v.id}
-                  video={v}
-                  channel={channel}
-                  isInWatchLater={handlers.watchLaterIds.includes(v.id)}
-                  isInQueue={handlers.queueIds.includes(v.id)}
-                  onPlay={handlers.onPlayVideo}
-                  onOpenChannel={handlers.onOpenChannel}
-                  onToggleWatchLater={handlers.onToggleWatchLater}
-                  onAddToQueue={handlers.onAddToQueue}
-                  onOpenSavePlaylist={handlers.onOpenSavePlaylist}
-                  onShare={handlers.onShare}
-                  onNotInterested={handlers.onNotInterested}
-                  onReport={handlers.onReport}
-                />
-              ))
-            )}
-          </div>
-        )}
-
-        {tab === 'Shorts' && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-            {chShorts.length === 0 ? (
-              <p className="text-sm text-[#606060] dark:text-[#aaa]">No Shorts loaded for this channel yet.</p>
-            ) : (
-              chShorts.map((s) => (
-                <button key={s.id} type="button" onClick={() => onOpenShort(s.id)} className="text-left group">
-                  <div className="aspect-[9/16] rounded-xl overflow-hidden bg-black/15">
-                    <img
-                      src={s.thumbnail}
-                      alt={s.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
-                    />
-                  </div>
-                  <p className="mt-2 text-sm font-semibold line-clamp-2">{s.title}</p>
-                  <p className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">{formatViews(s.views)}</p>
-                </button>
-              ))
-            )}
-          </div>
-        )}
-
-        {tab === 'Live' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-            {chLive.length === 0 ? (
-              <p className="text-sm text-[#606060] dark:text-[#aaa]">No active live streams on this channel right now.</p>
-            ) : (
-              chLive.map((v) => (
-                <VideoCard
-                  key={v.id}
-                  video={v}
-                  channel={channel}
-                  isInWatchLater={handlers.watchLaterIds.includes(v.id)}
-                  isInQueue={handlers.queueIds.includes(v.id)}
-                  onPlay={handlers.onPlayVideo}
-                  onOpenChannel={handlers.onOpenChannel}
-                  onToggleWatchLater={handlers.onToggleWatchLater}
-                  onAddToQueue={handlers.onAddToQueue}
-                  onOpenSavePlaylist={handlers.onOpenSavePlaylist}
-                  onShare={handlers.onShare}
-                  onNotInterested={handlers.onNotInterested}
-                  onReport={handlers.onReport}
-                />
-              ))
-            )}
-          </div>
-        )}
-
-        {tab === 'Membership' && (
-          <div className="space-y-6">
-            <div className="rounded-2xl p-6 bg-[#e5f6eb] dark:bg-[#0f2f1d] border border-[#0f7828]/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0f7828] dark:text-[#2ba640]">
-                  <Sparkles className="w-4 h-4" />
-                  Channel Perks & Exclusive Videos
-                </span>
-                <h2 className="text-xl font-bold mt-1">
-                  {isMember ? `You are a ${channel.name} member` : `Join ${channel.name} Membership`}
-                </h2>
-                <p className="text-sm text-[#606060] dark:text-[#ccc] mt-1 max-w-xl">
-                  Members get early access to uncut studio videos, custom live chat badges, and members-only masterclasses.
-                </p>
+        {isLoadingChannel && chVideos.length === 0 && chShorts.length === 0 ? (
+          <div
+            data-testid="channel-loading-shimmer"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8"
+          >
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div key={idx}>
+                <div className="w-full aspect-video rounded-xl yt-shimmer" />
+                <div className="mt-3 space-y-2">
+                  <div className="h-4 yt-shimmer rounded w-11/12" />
+                  <div className="h-3 yt-shimmer rounded w-2/3" />
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenMembership(channel.id)}
-                className="h-10 px-5 rounded-full bg-[#0f7828] hover:bg-[#0b5c1e] text-white text-sm font-semibold shrink-0"
-              >
-                {isMember ? 'Manage membership' : `View ${MEMBERSHIP_TIERS.length} tiers`}
-              </button>
-            </div>
+            ))}
+          </div>
+        ) : (
+          <>
+            {/* HOME TAB */}
+            {tab === 'Home' && (
+              <div data-testid="channel-home-section" className="space-y-10">
+                {/* Latest Videos Shelf */}
+                <section>
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-bold">Videos</h2>
+                      {chVideos.length > 0 && (
+                        <span className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
+                          ({chVideos.length}{hasMoreVideos ? '+' : ''})
+                        </span>
+                      )}
+                    </div>
+                    {chVideos.length > 8 && (
+                      <button
+                        type="button"
+                        onClick={() => setTab('Videos')}
+                        className="h-8 px-3.5 rounded-full text-xs font-semibold bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                      >
+                        View all videos
+                      </button>
+                    )}
+                  </div>
+                  {chVideos.length === 0 ? (
+                    <p className="text-sm text-[#606060] dark:text-[#aaa]">
+                      No uploaded videos found for this channel.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+                      {chVideos.slice(0, 8).map((v) => (
+                        <VideoCard
+                          key={v.id}
+                          video={v}
+                          channel={channel}
+                          isInWatchLater={handlers.watchLaterIds.includes(v.id)}
+                          isInQueue={handlers.queueIds.includes(v.id)}
+                          onPlay={handlers.onPlayVideo}
+                          onOpenChannel={handlers.onOpenChannel}
+                          onToggleWatchLater={handlers.onToggleWatchLater}
+                          onAddToQueue={handlers.onAddToQueue}
+                          onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                          onShare={handlers.onShare}
+                          onNotInterested={handlers.onNotInterested}
+                          onReport={handlers.onReport}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
 
-            {chMembers.length > 0 && (
-              <div>
-                <h3 className="text-base font-bold mb-4">Members-only videos</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-                  {chMembers.map((v) => (
-                    <VideoCard
-                      key={v.id}
-                      video={v}
-                      channel={channel}
-                      isInWatchLater={handlers.watchLaterIds.includes(v.id)}
-                      isInQueue={handlers.queueIds.includes(v.id)}
-                      onPlay={handlers.onPlayVideo}
-                      onOpenChannel={handlers.onOpenChannel}
-                      onToggleWatchLater={handlers.onToggleWatchLater}
-                      onAddToQueue={handlers.onAddToQueue}
-                      onOpenSavePlaylist={handlers.onOpenSavePlaylist}
-                      onShare={handlers.onShare}
-                      onNotInterested={handlers.onNotInterested}
-                      onReport={handlers.onReport}
-                    />
-                  ))}
+                {/* Shorts Shelf on Home */}
+                {chShorts.length > 0 && (
+                  <section className="pt-4 border-t border-black/10 dark:border-white/10">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="text-lg font-bold">Shorts</h2>
+                      <button
+                        type="button"
+                        onClick={() => setTab('Shorts')}
+                        className="h-8 px-3.5 rounded-full text-xs font-semibold bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                      >
+                        View all Shorts
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                      {chShorts.slice(0, 6).map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => onOpenShort(s.id)}
+                          className="text-left group"
+                        >
+                          <div className="aspect-[9/16] rounded-xl overflow-hidden bg-black/15">
+                            <img
+                              src={s.thumbnail}
+                              alt={s.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
+                            />
+                          </div>
+                          <p className="mt-2 text-sm font-semibold line-clamp-2">{s.title}</p>
+                          <p className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
+                            {formatViews(s.views)}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Past & Active Live Streams Shelf on Home */}
+                {chLive.length > 0 && (
+                  <section className="pt-4 border-t border-black/10 dark:border-white/10">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="text-lg font-bold">Live streams</h2>
+                      <button
+                        type="button"
+                        onClick={() => setTab('Live')}
+                        className="h-8 px-3.5 rounded-full text-xs font-semibold bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                      >
+                        View all streams
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+                      {chLive.slice(0, 4).map((v) => (
+                        <VideoCard
+                          key={v.id}
+                          video={v}
+                          channel={channel}
+                          isInWatchLater={handlers.watchLaterIds.includes(v.id)}
+                          isInQueue={handlers.queueIds.includes(v.id)}
+                          onPlay={handlers.onPlayVideo}
+                          onOpenChannel={handlers.onOpenChannel}
+                          onToggleWatchLater={handlers.onToggleWatchLater}
+                          onAddToQueue={handlers.onAddToQueue}
+                          onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                          onShare={handlers.onShare}
+                          onNotInterested={handlers.onNotInterested}
+                          onReport={handlers.onReport}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Members-Only Videos Shelf on Home (Only when channel has genuine membership videos) */}
+                {chMemberVideos.length > 0 && (
+                  <section
+                    data-testid="channel-home-members-shelf"
+                    className="pt-4 border-t border-black/10 dark:border-white/10"
+                  >
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                          Members-only videos
+                        </h2>
+                        <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                          Content for channel members
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab('Membership')}
+                        className="h-9 px-4 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-[#0f0f0f] dark:text-[#f1f1f1] whitespace-nowrap shrink-0"
+                      >
+                        View all
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+                      {chMemberVideos.slice(0, 4).map((v) => (
+                        <VideoCard
+                          key={v.id}
+                          video={v}
+                          channel={channel}
+                          isInWatchLater={handlers.watchLaterIds.includes(v.id)}
+                          isInQueue={handlers.queueIds.includes(v.id)}
+                          onPlay={handlers.onPlayVideo}
+                          onOpenChannel={handlers.onOpenChannel}
+                          onToggleWatchLater={handlers.onToggleWatchLater}
+                          onAddToQueue={handlers.onAddToQueue}
+                          onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                          onShare={handlers.onShare}
+                          onNotInterested={handlers.onNotInterested}
+                          onReport={handlers.onReport}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Playlists Shelf on Home */}
+                {playlists.length > 0 && (
+                  <section className="pt-4 border-t border-black/10 dark:border-white/10">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="text-lg font-bold">Created playlists</h2>
+                      <button
+                        type="button"
+                        onClick={() => setTab('Playlists')}
+                        className="h-8 px-3.5 rounded-full text-xs font-semibold bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                      >
+                        View all playlists
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                      {playlists.slice(0, 4).map((pl) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => {
+                            const targetVideoId = pl.firstVideoId || chVideos[0]?.id;
+                            if (targetVideoId) handlers.onPlayVideo(targetVideoId);
+                          }}
+                          className="text-left group"
+                        >
+                          <div className="relative aspect-video rounded-xl overflow-hidden bg-[#e5e5e5] dark:bg-[#272727]">
+                            <img
+                              src={pl.thumbnail}
+                              alt={pl.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
+                            />
+                            <div className="absolute inset-x-0 bottom-0 h-8 bg-black/80 text-white px-3 flex items-center justify-between text-xs font-medium tabular-nums">
+                              <span className="flex items-center gap-1.5">
+                                <ListVideo className="w-3.5 h-3.5" />
+                                <span>{pl.videoCountText}</span>
+                              </span>
+                              <span>Play</span>
+                            </div>
+                          </div>
+                          <h3 className="mt-2.5 text-sm font-semibold line-clamp-2 group-hover:underline">
+                            {pl.title}
+                          </h3>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* VIDEOS TAB (Complete library with pagination & infinite scroll) */}
+            {tab === 'Videos' && (
+              <div data-testid="channel-videos-section">
+                <div className="flex items-center justify-between flex-wrap gap-3 mb-5">
+                  <div className="flex items-center gap-2">
+                    {(['Latest', 'Popular', 'Oldest'] as const).map((sortMode) => (
+                      <button
+                        key={sortMode}
+                        type="button"
+                        onClick={() => setVideoSort(sortMode)}
+                        className={`h-8 px-3.5 rounded-lg text-sm font-medium transition-colors ${
+                          videoSort === sortMode
+                            ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                            : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                        }`}
+                      >
+                        {sortMode}
+                      </button>
+                    ))}
+                  </div>
+                  <p
+                    data-testid="channel-loaded-videos-count"
+                    className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums"
+                  >
+                    Showing {sortedChVideos.length} uploaded {sortedChVideos.length === 1 ? 'video' : 'videos'}
+                    {hasMoreVideos ? ' · Scroll for more' : ''}
+                  </p>
+                </div>
+
+                {sortedChVideos.length === 0 ? (
+                  <p className="py-12 text-center text-sm text-[#606060] dark:text-[#aaa]">
+                    No uploaded videos available for this channel.
+                  </p>
+                ) : (
+                  <>
+                    <div
+                      data-testid="channel-videos-grid"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8"
+                    >
+                      {sortedChVideos.map((v) => (
+                        <VideoCard
+                          key={v.id}
+                          video={v}
+                          channel={channel}
+                          isInWatchLater={handlers.watchLaterIds.includes(v.id)}
+                          isInQueue={handlers.queueIds.includes(v.id)}
+                          onPlay={handlers.onPlayVideo}
+                          onOpenChannel={handlers.onOpenChannel}
+                          onToggleWatchLater={handlers.onToggleWatchLater}
+                          onAddToQueue={handlers.onAddToQueue}
+                          onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                          onShare={handlers.onShare}
+                          onNotInterested={handlers.onNotInterested}
+                          onReport={handlers.onReport}
+                        />
+                      ))}
+                    </div>
+
+                    {/* Infinite Scroll Sentinel + Explicit Load More Button */}
+                    {hasMoreVideos && onLoadMoreVideos && (
+                      <div
+                        ref={loadMoreSentinelRef}
+                        className="mt-10 flex flex-col items-center justify-center gap-3"
+                      >
+                        <button
+                          type="button"
+                          data-testid="channel-load-more-btn"
+                          disabled={isLoadingMoreVideos}
+                          onClick={onLoadMoreVideos}
+                          className="h-10 px-6 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-semibold flex items-center gap-2 disabled:opacity-60"
+                        >
+                          {isLoadingMoreVideos && <Loader2 className="w-4 h-4 animate-spin" />}
+                          <span>
+                            {isLoadingMoreVideos ? 'Loading more videos...' : 'Load more videos'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* SHORTS TAB */}
+            {tab === 'Shorts' && (
+              <div data-testid="channel-shorts-section">
+                {chShorts.length === 0 ? (
+                  <p className="py-12 text-center text-sm text-[#606060] dark:text-[#aaa]">
+                    This channel has no publicly available Shorts.
+                  </p>
+                ) : (
+                  <div
+                    data-testid="channel-shorts-grid"
+                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
+                  >
+                    {chShorts.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        data-testid="channel-short-card"
+                        onClick={() => onOpenShort(s.id)}
+                        className="text-left group"
+                      >
+                        <div className="aspect-[9/16] rounded-xl overflow-hidden bg-black/15 relative">
+                          <img
+                            src={s.thumbnail}
+                            alt={s.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
+                          />
+                        </div>
+                        <p className="mt-2 text-sm font-semibold line-clamp-2">{s.title}</p>
+                        <p className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
+                          {formatViews(s.views)}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* LIVE TAB */}
+            {tab === 'Live' && (
+              <div data-testid="channel-live-section" className="space-y-8">
+                {chLive.length === 0 ? (
+                  <p className="py-12 text-center text-sm text-[#606060] dark:text-[#aaa]">
+                    This channel has no active, upcoming, or archived live streams.
+                  </p>
+                ) : (
+                  <div
+                    data-testid="channel-live-grid"
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8"
+                  >
+                    {chLive.map((v) => (
+                      <VideoCard
+                        key={v.id}
+                        video={v}
+                        channel={channel}
+                        isInWatchLater={handlers.watchLaterIds.includes(v.id)}
+                        isInQueue={handlers.queueIds.includes(v.id)}
+                        onPlay={handlers.onPlayVideo}
+                        onOpenChannel={handlers.onOpenChannel}
+                        onToggleWatchLater={handlers.onToggleWatchLater}
+                        onAddToQueue={handlers.onAddToQueue}
+                        onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                        onShare={handlers.onShare}
+                        onNotInterested={handlers.onNotInterested}
+                        onReport={handlers.onReport}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* MEMBERSHIP TAB (Authentic YouTube Membership Page — zero AI glow) */}
+            {tab === 'Membership' && hasChannelMembership && (
+              <div data-testid="channel-membership-section" className="space-y-8">
+                {/* Official YouTube-style Channel Membership Header Card */}
+                <div className="rounded-2xl p-6 bg-[#f2f2f2] dark:bg-[#1f1f1f] flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+                  <div className="flex items-start sm:items-center gap-4 min-w-0">
+                    <ChannelAvatar channel={channel} size="lg" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs text-[#606060] dark:text-[#aaaaaa] font-medium">
+                        <YouTubeMemberStarIcon className="w-3.5 h-3.5 text-[#107516] dark:text-[#2ba640] shrink-0" />
+                        <span>Channel Membership</span>
+                      </div>
+                      <h2 className="text-lg sm:text-xl font-bold text-[#0f0f0f] dark:text-[#f1f1f1] mt-0.5 truncate">
+                        Join {channel.name}
+                      </h2>
+                      <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1 max-w-2xl">
+                        Get access to exclusive members-only videos, loyalty badges next to your name in comments and live chat, and custom channel perks.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenMembership(channel.id)}
+                    className="h-9 px-5 rounded-full bg-[#0f0f0f] hover:bg-[#272727] text-white dark:bg-[#f1f1f1] dark:hover:bg-[#d9d9d9] dark:text-[#0f0f0f] text-sm font-medium whitespace-nowrap shrink-0 self-start sm:self-center"
+                  >
+                    {isMember ? 'View perks' : 'Join'}
+                  </button>
+                </div>
+
+                {/* Perks Row (Authentic YouTube Perks Breakdown) */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="p-4 rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-black/5 dark:border-white/5">
+                    <p className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                      Loyalty badges
+                    </p>
+                    <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 leading-relaxed">
+                      Publicly visible member badge next to your name in comments and live chat.
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-black/5 dark:border-white/5">
+                    <p className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                      Members-only videos
+                    </p>
+                    <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 leading-relaxed">
+                      Full access to {chMemberVideos.length}{' '}
+                      {chMemberVideos.length === 1 ? 'exclusive video' : 'exclusive videos'} and past member streams.
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-black/5 dark:border-white/5">
+                    <p className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                      Custom emoji
+                    </p>
+                    <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 leading-relaxed">
+                      Exclusive channel emoji to use in video comments and live chat.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Members-only Videos Shelf */}
+                <div>
+                  <div className="flex items-baseline justify-between mb-4">
+                    <div>
+                      <h3 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                        Members-only videos
+                      </h3>
+                      <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 tabular-nums">
+                        {chMemberVideos.length} {chMemberVideos.length === 1 ? 'video' : 'videos'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {chMemberVideos.length === 0 ? (
+                    <p className="py-12 text-center text-sm text-[#606060] dark:text-[#aaa]">
+                      No members-only videos found for this channel.
+                    </p>
+                  ) : (
+                    <div
+                      data-testid="channel-membership-grid"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8"
+                    >
+                      {chMemberVideos.map((v) => (
+                        <VideoCard
+                          key={v.id}
+                          video={v}
+                          channel={channel}
+                          isInWatchLater={handlers.watchLaterIds.includes(v.id)}
+                          isInQueue={handlers.queueIds.includes(v.id)}
+                          onPlay={handlers.onPlayVideo}
+                          onOpenChannel={handlers.onOpenChannel}
+                          onToggleWatchLater={handlers.onToggleWatchLater}
+                          onAddToQueue={handlers.onAddToQueue}
+                          onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                          onShare={handlers.onShare}
+                          onNotInterested={handlers.onNotInterested}
+                          onReport={handlers.onReport}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
-          </div>
-        )}
 
-        {tab === 'About' && (
-          <div className="max-w-xl space-y-4 text-sm">
-            <div>
-              <h2 className="font-semibold text-base mb-1">Description</h2>
-              <p className="text-[#606060] dark:text-[#aaa] leading-relaxed">{channel.description || 'YouTube Channel'}</p>
-            </div>
-            <div>
-              <h2 className="font-semibold text-base mb-1">Stats</h2>
-              <p className="text-[#606060] dark:text-[#aaa]">{channel.joinedDate}</p>
-              {channel.totalViews && (
-                <p className="text-[#606060] dark:text-[#aaa] tabular-nums">{channel.totalViews}</p>
-              )}
-            </div>
-          </div>
+            {/* PLAYLISTS TAB */}
+            {tab === 'Playlists' && (
+              <div data-testid="channel-playlists-section">
+                {playlists.length === 0 ? (
+                  <p className="py-12 text-center text-sm text-[#606060] dark:text-[#aaa]">
+                    This channel has no public playlists.
+                  </p>
+                ) : (
+                  <div
+                    data-testid="channel-playlists-grid"
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
+                  >
+                    {playlists.map((pl) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        data-testid="channel-playlist-card"
+                        onClick={() => {
+                          const targetVideoId = pl.firstVideoId || chVideos[0]?.id;
+                          if (targetVideoId) handlers.onPlayVideo(targetVideoId);
+                        }}
+                        className="text-left group"
+                      >
+                        <div className="relative aspect-video rounded-xl overflow-hidden bg-[#e5e5e5] dark:bg-[#272727]">
+                          <img
+                            src={pl.thumbnail}
+                            alt={pl.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
+                          />
+                          <div className="absolute inset-x-0 bottom-0 h-8 bg-black/80 text-white px-3 flex items-center justify-between text-xs font-medium tabular-nums">
+                            <span className="flex items-center gap-1.5">
+                              <ListVideo className="w-3.5 h-3.5" />
+                              <span>{pl.videoCountText}</span>
+                            </span>
+                            <span>View full playlist</span>
+                          </div>
+                        </div>
+                        <h3 className="mt-2.5 text-sm sm:text-base font-semibold line-clamp-2 group-hover:underline">
+                          {pl.title}
+                        </h3>
+                        {pl.updatedAt && (
+                          <p className="text-xs text-[#606060] dark:text-[#aaa] mt-0.5">
+                            {pl.updatedAt}
+                          </p>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ABOUT TAB */}
+            {tab === 'About' && (
+              <div data-testid="channel-about-section" className="max-w-2xl space-y-6 text-sm">
+                <div>
+                  <h2 className="font-bold text-base mb-2">Description</h2>
+                  <p className="text-[#0f0f0f] dark:text-[#f1f1f1] whitespace-pre-line leading-relaxed">
+                    {channel.description || `${channel.name} on YouTube.`}
+                  </p>
+                </div>
+
+                {channel.links && channel.links.length > 0 && (
+                  <div className="pt-4 border-t border-black/10 dark:border-white/10">
+                    <h2 className="font-bold text-base mb-3">Links</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {channel.links.map((link, idx) => (
+                        <a
+                          key={`${link.url}-${idx}`}
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#f8f8f8] dark:bg-[#1e1e1e] hover:bg-[#efefef] dark:hover:bg-[#2a2a2a] transition-colors"
+                        >
+                          <ExternalLink className="w-4 h-4 text-[#606060] dark:text-[#aaa] shrink-0" />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
+                              {link.title}
+                            </p>
+                            <p className="text-xs text-[#065fd4] dark:text-[#3ea6ff] truncate">
+                              {link.url.replace(/^https?:\/\/(www\.)?/, '')}
+                            </p>
+                          </div>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-black/10 dark:border-white/10">
+                  <h2 className="font-bold text-base mb-3">Channel details</h2>
+                  <div className="space-y-2.5 text-[#606060] dark:text-[#aaa]">
+                    <div className="flex items-center gap-3">
+                      <Globe className="w-4 h-4 shrink-0" />
+                      <span>
+                        {channel.canonicalUrl || `www.youtube.com/${channel.handle}`}
+                      </span>
+                    </div>
+                    {channel.subscribers > 0 && (
+                      <div className="flex items-center gap-3">
+                        <Users className="w-4 h-4 shrink-0" />
+                        <span className="tabular-nums">{formatSubscribers(channel.subscribers)}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-3">
+                      <VideoIcon className="w-4 h-4 shrink-0" />
+                      <span className="tabular-nums">{videoCountDisplay}</span>
+                    </div>
+                    {channel.totalViews && (
+                      <div className="flex items-center gap-3">
+                        <TrendingUp className="w-4 h-4 shrink-0" />
+                        <span className="tabular-nums">{channel.totalViews}</span>
+                      </div>
+                    )}
+                    {channel.joinedDate && (
+                      <div className="flex items-center gap-3">
+                        <Info className="w-4 h-4 shrink-0" />
+                        <span>{channel.joinedDate}</span>
+                      </div>
+                    )}
+                    {channel.country && (
+                      <div className="flex items-center gap-3">
+                        <Globe className="w-4 h-4 shrink-0" />
+                        <span>{channel.country}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
