@@ -114,6 +114,8 @@ export function WatchView({
   const [descExpanded, setDescExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [relatedFilter, setRelatedFilter] = useState<'All' | 'FromChannel' | 'Live' | 'Members'>('All');
+  const activeVideoIdRef = useRef<string>(video.id);
+  const effectiveCurrentTime = activeVideoIdRef.current === video.id ? currentTime : 0;
 
   // Real Live Chat state from YouTube.js
   const [chatOpen, setChatOpen] = useState(true);
@@ -134,6 +136,7 @@ export function WatchView({
   const [likedCommentIds, setLikedCommentIds] = useState<string[]>([]);
 
   useEffect(() => {
+    activeVideoIdRef.current = video.id;
     setCurrentTime(0);
     setIsPlaying(true);
     setCommentsOpen(false);
@@ -317,7 +320,8 @@ export function WatchView({
         <div className={isMinimized ? 'w-28 sm:w-32 aspect-video shrink-0 overflow-hidden rounded-lg' : 'w-full'}>
           <VideoPlayer
             video={video}
-            currentTime={currentTime}
+            candidateVideos={allVideos}
+            currentTime={effectiveCurrentTime}
             onTimeUpdate={setCurrentTime}
             isPlaying={isPlaying}
             onPlayingChange={setIsPlaying}
@@ -391,7 +395,7 @@ export function WatchView({
                   width: `${
                     video.isLive
                       ? 100
-                      : Math.min(100, Math.max(0, (currentTime / Math.max(1, video.durationSeconds)) * 100))
+                      : Math.min(100, Math.max(0, (effectiveCurrentTime / Math.max(1, video.durationSeconds)) * 100))
                   }%`,
                 }}
               />

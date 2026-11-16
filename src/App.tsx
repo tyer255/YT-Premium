@@ -26,7 +26,13 @@ import {
 } from './components/Modals';
 import { ShortsOutlineIcon } from './components/YouTubeIcons';
 import { CATEGORY_CHIPS } from './constants/youtubeConfig';
-import { filterVideos, getBackLabelForView, isRealYouTubeId } from './utils/youtubeLogic';
+import {
+  deriveAvailableQualities,
+  filterVideos,
+  getBackLabelForView,
+  getQualityOptionByCode,
+  isRealYouTubeId,
+} from './utils/youtubeLogic';
 import {
   fetchClientChannelFallback,
   fetchClientFeedFallback,
@@ -99,13 +105,22 @@ function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] 
           merged[k] = v;
         }
       }
+      if (
+        typeof (existing as any).durationSeconds === 'number' ||
+        typeof (item as any).durationSeconds === 'number'
+      ) {
+        merged.durationSeconds = Math.max(
+          (existing as any).durationSeconds || 0,
+          (item as any).durationSeconds || 0
+        );
+      }
       if ((existing as any).hasMembership || (item as any).hasMembership) {
         merged.hasMembership = true;
       }
       if ((existing as any).isMembersOnly || (item as any).isMembersOnly) {
         merged.isMembersOnly = true;
       }
-      if ((item as any).playableVideoId || (existing as any).playableVideoId) {
+      if ((existing as any).playableVideoId || (item as any).playableVideoId) {
         merged.playableVideoId = (item as any).playableVideoId || (existing as any).playableVideoId;
       }
       map.set(item.id, merged as T);
@@ -114,8 +129,8 @@ function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] 
   return Array.from(map.values());
 }
 
-async function fetchJson<T>(url: string): Promise<T | null> {
-  const res = await fetch(url);
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
+  const res = await fetch(url, signal ? { signal } : undefined);
   if (!res.ok) return null;
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
@@ -231,6 +246,14 @@ export default function App() {
 
   const chipsRef = useRef<HTMLDivElement>(null);
   const videoDetailCacheRef = useRef<Map<string, any>>(new Map());
+  const activeVideoIdRef = useRef<string>(activeVideoId);
+  const videoRequestSeqRef = useRef<number>(0);
+  const channelRequestSeqRef = useRef<number>(0);
+  const searchRequestSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    activeVideoIdRef.current = activeVideoId;
+  }, [activeVideoId]);
 
   // Persist user actions in localStorage
   useEffect(() => {
@@ -251,13 +274,43 @@ export default function App() {
     }
   }, [state.theme]);
 
-  const applyVideoDetailData = (data: any) => {
+  const applyVideoDetailData = (data: any, requestedVideoId?: string) => {
     if (!data) return;
+    const isCurrentActiveVideo =
+      !requestedVideoId || requestedVideoId === activeVideoIdRef.current;
+
     if (data.video) {
       setApiVideos((prev) => {
         const existing = prev.find((v) => v.id === data.video.id);
+        const mergedBadges = Array.from(
+          new Set([...(existing?.badges || []), ...(data.video.badges || [])])
+        );
+        const derivedQualities =
+          Array.isArray(data.video.availableQualities) && data.video.availableQualities.length > 0
+            ? data.video.availableQualities
+            : existing?.availableQualities;
+        const mergedQualities =
+          mergedBadges.some((b) => /\b(?:4k|8k|2160p|4320p)\b/i.test(b))
+            ? deriveAvailableQualities({
+                badges: mergedBadges,
+                title: data.video.title || existing?.title,
+                description: data.video.description || existing?.description,
+              })
+            : derivedQualities ||
+              deriveAvailableQualities({
+                badges: mergedBadges,
+                title: data.video.title || existing?.title,
+              });
+        const topQ = getQualityOptionByCode(mergedQualities[0], mergedQualities);
         const enriched: Video = {
           ...data.video,
+          durationSeconds: Math.max(
+            existing?.durationSeconds || 0,
+            data.video.durationSeconds || 0
+          ),
+          badges: mergedBadges.length > 0 ? mergedBadges : undefined,
+          availableQualities: mergedQualities,
+          maxQualityLabel: topQ.badge ? `${topQ.label} ${topQ.badge}` : topQ.label,
           isMembersOnly: Boolean(existing?.isMembersOnly || data.video.isMembersOnly),
           memberTier: existing?.memberTier || data.video.memberTier,
           playableVideoId: data.video.playableVideoId || existing?.playableVideoId,
@@ -279,13 +332,15 @@ export default function App() {
       }
     }
     if (Array.isArray(data.relatedVideos)) {
-      setApiRelatedVideos(data.relatedVideos);
+      if (isCurrentActiveVideo) {
+        setApiRelatedVideos(data.relatedVideos);
+      }
       setApiVideos((prev) => mergeById(data.relatedVideos, prev));
     }
     if (Array.isArray(data.relatedChannels)) {
       setApiChannels((prev) => mergeById(data.relatedChannels, prev));
     }
-    if (Array.isArray(data.liveChatMessages)) {
+    if (isCurrentActiveVideo && Array.isArray(data.liveChatMessages)) {
       setApiLiveChat(data.liveChatMessages);
     }
     if (Array.isArray(data.comments) && data.comments.length > 0) {
@@ -403,29 +458,38 @@ export default function App() {
   useEffect(() => {
     if (activeView !== 'watch' || !isRealYouTubeId(activeVideoId)) return;
     let cancelled = false;
+    const reqSeq = ++videoRequestSeqRef.current;
+    const controller = new AbortController();
+    const targetVideoId = activeVideoId;
+    activeVideoIdRef.current = targetVideoId;
     setApiLiveChat([]);
 
-    const cached = videoDetailCacheRef.current.get(activeVideoId);
+    const cached = videoDetailCacheRef.current.get(targetVideoId);
     if (cached) {
-      applyVideoDetailData(cached);
-      return;
+      applyVideoDetailData(cached, targetVideoId);
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
     }
 
     (async () => {
-      let data = await fetchJson<any>(`/api/youtube/video/${encodeURIComponent(activeVideoId)}`).catch(
-        () => null
-      );
-      if (cancelled) return;
+      let data = await fetchJson<any>(
+        `/api/youtube/video/${encodeURIComponent(targetVideoId)}`,
+        controller.signal
+      ).catch(() => null);
+      if (cancelled || reqSeq !== videoRequestSeqRef.current) return;
       if (!data || !data.video) {
-        data = await fetchClientVideoFallback(activeVideoId).catch(() => null);
+        data = await fetchClientVideoFallback(targetVideoId).catch(() => null);
       }
-      if (cancelled || !data) return;
-      videoDetailCacheRef.current.set(activeVideoId, data);
-      applyVideoDetailData(data);
+      if (cancelled || reqSeq !== videoRequestSeqRef.current || !data) return;
+      videoDetailCacheRef.current.set(targetVideoId, data);
+      applyVideoDetailData(data, targetVideoId);
     })();
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [activeView, activeVideoId]);
 
@@ -628,6 +692,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 
     if (channelId !== 'ch_local') {
+      const reqSeq = ++channelRequestSeqRef.current;
       setIsChannelLoading(true);
       const querySuffix = nameHint ? `?name=${encodeURIComponent(nameHint)}` : '';
       (async () => {
@@ -643,11 +708,13 @@ export default function App() {
             nextPage?: number | null;
           }>(`/api/youtube/channel/${encodeURIComponent(channelId)}${querySuffix}`).catch(() => null);
 
+          if (reqSeq !== channelRequestSeqRef.current) return;
+
           if (!data || !data.channel) {
             data = await fetchClientChannelFallback(channelId, nameHint).catch(() => null);
           }
 
-          if (!data) return;
+          if (reqSeq !== channelRequestSeqRef.current || !data) return;
 
           const canonicalId = data.channel?.id || channelId;
           if (canonicalId !== channelId) {
@@ -707,7 +774,9 @@ export default function App() {
             [channelId]: data!.nextPage ?? (data!.hasMoreVideos ? 2 : null),
           }));
         } finally {
-          setIsChannelLoading(false);
+          if (reqSeq === channelRequestSeqRef.current) {
+            setIsChannelLoading(false);
+          }
         }
       })();
     }
@@ -782,6 +851,7 @@ export default function App() {
     if (activeView !== 'search' || submittedSearch !== trimmed) {
       pushCurrentToHistory();
     }
+    const reqSeq = ++searchRequestSeqRef.current;
     setIsSearching(true);
     setApiSearchResults(null);
     setApiSearchChannels([]);
@@ -799,6 +869,7 @@ export default function App() {
           channels?: Channel[];
           matchedChannels?: Channel[];
         }>(`/api/youtube/search?q=${encodeURIComponent(trimmed)}`).catch(() => null);
+        if (reqSeq !== searchRequestSeqRef.current) return;
         if (
           !data ||
           ((!Array.isArray(data.videos) || data.videos.length === 0) &&
@@ -806,6 +877,7 @@ export default function App() {
         ) {
           data = await fetchClientSearchFallback(trimmed).catch(() => null);
         }
+        if (reqSeq !== searchRequestSeqRef.current) return;
         if (data) {
           if (Array.isArray(data.videos)) {
             setApiSearchResults(data.videos);
@@ -820,7 +892,9 @@ export default function App() {
           }
         }
       } finally {
-        setIsSearching(false);
+        if (reqSeq === searchRequestSeqRef.current) {
+          setIsSearching(false);
+        }
       }
     })();
   };

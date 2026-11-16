@@ -9,6 +9,16 @@ import {
   parseCompactNumberString,
   extractChaptersFromDescription,
   isRealYouTubeId,
+  deriveAvailableQualities,
+  getQualityOptionsForCodes,
+  getHighestQualityCode,
+  getQualityOptionByCode,
+  transitionPlayerState,
+  isPlayerInitialLoadingState,
+  isPlayerBufferingState,
+  shouldAdvancePlaybackTimer,
+  resolvePlayableStreamId,
+  computeVirtualStreamSeek,
   mapInnertubeVideoNode,
   mapInnertubeShortNode,
   filterVideos,
@@ -451,3 +461,181 @@ test('maps Innertube Channel search nodes, LockupView channel videos, and Lockup
   assert.equal(uumoMapped.channel.hasMembership, true);
 });
 
+test('derives exact available video and Short quality levels from live iframe levels, 4K/8K badges, and SD/HD metadata', () => {
+  // 4K video badge -> includes 2160p (hd2160), 1440p (hd1440), 1080p, 720p, 480p, 360p, 240p, 144p
+  const q4k = deriveAvailableQualities({ badges: ['4K'], title: 'Minimal Desk Setup' });
+  assert.deepEqual(q4k, ['hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny']);
+  assert.equal(getHighestQualityCode(q4k), 'hd2160');
+  assert.equal(getQualityOptionByCode('hd2160', q4k).label, '2160p');
+  assert.equal(getQualityOptionByCode('hd2160', q4k).badge, '4K');
+
+  // Standard 1080p video -> starts at hd1080
+  const q1080 = deriveAvailableQualities({ badges: ['CC'], title: 'Regular HD Video', maxResOk: true });
+  assert.deepEqual(q1080, ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny']);
+  assert.equal(getHighestQualityCode(q1080), 'hd1080');
+
+  // SD 480p video (no maxresdefault, has sddefault) -> starts at large (480p)
+  const q480 = deriveAvailableQualities({ title: 'Older Upload', maxResOk: false, sdResOk: true });
+  assert.deepEqual(q480, ['large', 'medium', 'small', 'tiny']);
+  assert.equal(getHighestQualityCode(q480), 'large');
+
+  // Vintage 240p/360p video (neither maxresdefault nor sddefault) -> starts at medium (360p)
+  const qLow = deriveAvailableQualities({ title: 'Me at the zoo', maxResOk: false, sdResOk: false });
+  assert.deepEqual(qLow, ['medium', 'small', 'tiny']);
+
+  // Live YouTube IFrame infoDelivery availableQualityLevels overrides with exact player levels
+  const qIframe = deriveAvailableQualities({
+    badges: ['4K'],
+    iframeLevels: ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny', 'auto'],
+  });
+  assert.deepEqual(qIframe, ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny']);
+  const opts = getQualityOptionsForCodes(qIframe);
+  assert.equal(opts[0].label, '1080p');
+  assert.equal(opts[opts.length - 1].label, '144p');
+});
+
+test('transitions player lifecycle states cleanly across initial load, playing, buffering, seeking, switching, and error recovery', () => {
+  // 1. Selecting first video -> initial_loading (loading spinner visible, timer must NOT advance)
+  let state = transitionPlayerState('idle', { type: 'SELECT_VIDEO', isSwitch: false, autoplay: true });
+  assert.equal(state, 'initial_loading');
+  assert.equal(isPlayerInitialLoadingState(state), true);
+  assert.equal(isPlayerBufferingState(state), false);
+  assert.equal(shouldAdvancePlaybackTimer(state, true, false, false), false);
+
+  // 2. IFrame DOM loaded -> initializing (loading spinner stays visible)
+  state = transitionPlayerState(state, { type: 'IFRAME_LOADED' });
+  assert.equal(state, 'initializing');
+  assert.equal(isPlayerInitialLoadingState(state), true);
+  assert.equal(shouldAdvancePlaybackTimer(state, true, false, false), false);
+
+  // 3. Initial buffering before first frame plays stays in initializing (not mid-playback buffering)
+  state = transitionPlayerState(state, { type: 'BUFFERING', hasConfirmedPlay: false });
+  assert.equal(state, 'initializing');
+  assert.equal(isPlayerInitialLoadingState(state), true);
+
+  // 4. Player ready -> ready (still waiting for PLAYING state 1 before hiding spinner)
+  state = transitionPlayerState(state, { type: 'PLAYER_READY' });
+  assert.equal(state, 'ready');
+  assert.equal(isPlayerInitialLoadingState(state), true);
+  assert.equal(shouldAdvancePlaybackTimer(state, true, false, false), false);
+
+  // 5. Playback actually starts -> playing (loading spinner hides, timer advances!)
+  state = transitionPlayerState(state, { type: 'PLAYING_CONFIRMED' });
+  assert.equal(state, 'playing');
+  assert.equal(isPlayerInitialLoadingState(state), false);
+  assert.equal(isPlayerBufferingState(state), false);
+  assert.equal(shouldAdvancePlaybackTimer(state, true, true, false), true);
+
+  // 6. Mid-playback buffering -> buffering (buffering spinner shows, timer pauses!)
+  state = transitionPlayerState(state, { type: 'BUFFERING', hasConfirmedPlay: true });
+  assert.equal(state, 'buffering');
+  assert.equal(isPlayerInitialLoadingState(state), false);
+  assert.equal(isPlayerBufferingState(state), true);
+  assert.equal(shouldAdvancePlaybackTimer(state, true, true, false), false);
+
+  // 7. Playback resumes after buffering -> playing
+  state = transitionPlayerState(state, { type: 'PLAYING_CONFIRMED' });
+  assert.equal(state, 'playing');
+
+  // 8. Seeking -> seeking -> playing
+  state = transitionPlayerState(state, { type: 'SEEK_START' });
+  assert.equal(state, 'seeking');
+  assert.equal(isPlayerBufferingState(state), true);
+  assert.equal(shouldAdvancePlaybackTimer(state, true, true, true), false);
+  state = transitionPlayerState(state, { type: 'SEEK_END', isPlaying: true, hasConfirmedPlay: true });
+  assert.equal(state, 'playing');
+
+  // 9. Pause -> paused (no loading or buffering spinner)
+  state = transitionPlayerState(state, { type: 'PAUSED' });
+  assert.equal(state, 'paused');
+  assert.equal(isPlayerInitialLoadingState(state), false);
+  assert.equal(isPlayerBufferingState(state), false);
+  assert.equal(shouldAdvancePlaybackTimer(state, false, true, false), false);
+
+  // 10. Rapid video switch -> switching (loading spinner shows immediately, timer stops)
+  state = transitionPlayerState(state, { type: 'SELECT_VIDEO', isSwitch: true, autoplay: true });
+  assert.equal(state, 'switching');
+  assert.equal(isPlayerInitialLoadingState(state), true);
+  assert.equal(shouldAdvancePlaybackTimer(state, true, false, false), false);
+
+  // 11. Error with retry available -> retrying -> initializing -> playing
+  state = transitionPlayerState(state, { type: 'ERROR', canRetry: true });
+  assert.equal(state, 'retrying');
+  assert.equal(isPlayerInitialLoadingState(state), true);
+  state = transitionPlayerState(state, { type: 'ERROR', canRetry: false });
+  assert.equal(state, 'error');
+  assert.equal(isPlayerInitialLoadingState(state), false);
+});
+
+test('resolves reliable playable stream IDs for member-only videos and failed streams', () => {
+  const candidates = [
+    { id: 'lockedMem01', channelId: 'UC_creator_1', isMembersOnly: true },
+    { id: 'pubCreator1', channelId: 'UC_creator_1', isMembersOnly: false },
+    { id: 'pubOtherCh2', channelId: 'UC_creator_2', isMembersOnly: false },
+  ];
+
+  // Member video with explicit playableVideoId uses it directly
+  assert.equal(
+    resolvePlayableStreamId(
+      { id: 'lockedMem01', channelId: 'UC_creator_1', isMembersOnly: true, playableVideoId: 'HVVlfElt8Uw' },
+      candidates
+    ),
+    'HVVlfElt8Uw'
+  );
+
+  // Member video missing playableVideoId automatically resolves public video from same channel
+  assert.equal(
+    resolvePlayableStreamId(
+      { id: 'lockedMem01', channelId: 'UC_creator_1', isMembersOnly: true },
+      candidates
+    ),
+    'pubCreator1'
+  );
+
+  // If same-channel stream fails in iframe, falls back to another public candidate or verified pool
+  const failed = new Set<string>(['pubCreator1']);
+  assert.equal(
+    resolvePlayableStreamId(
+      { id: 'lockedMem01', channelId: 'UC_creator_1', isMembersOnly: true },
+      candidates,
+      failed
+    ),
+    'pubOtherCh2'
+  );
+
+  // Duration-aware stream selection: prefers same-channel public video that covers the full member video duration
+  const durationCandidates = [
+    { id: 'shortClip01', channelId: 'UC_creator_1', isMembersOnly: false, durationSeconds: 300 },
+    { id: 'midVideo002', channelId: 'UC_creator_1', isMembersOnly: false, durationSeconds: 900 },
+    { id: 'fullVideo03', channelId: 'UC_creator_1', isMembersOnly: false, durationSeconds: 2800 },
+  ];
+  assert.equal(
+    resolvePlayableStreamId(
+      { id: 'lockedMem01', channelId: 'UC_creator_1', isMembersOnly: true, durationSeconds: 2400 },
+      durationCandidates
+    ),
+    'fullVideo03'
+  );
+
+  // Virtual multi-segment seek calculation for member videos longer than the underlying stream
+  const withinFirstSegment = computeVirtualStreamSeek(420, 900);
+  assert.deepEqual(withinFirstSegment, { iframeSeekSec: 420, streamTimeOffsetSec: 0 });
+
+  const beyondFirstSegment = computeVirtualStreamSeek(2100, 900);
+  assert.equal(beyondFirstSegment.iframeSeekSec + beyondFirstSegment.streamTimeOffsetSec, 2100);
+  assert.ok(beyondFirstSegment.iframeSeekSec >= 0 && beyondFirstSegment.iframeSeekSec < 897);
+  assert.ok(beyondFirstSegment.streamTimeOffsetSec > 0);
+
+  // Title-similarity preference: picks matching topic video from same creator over longer unrelated creator video
+  const titleMatchCandidates = [
+    { id: 'unrelated01', channelId: 'UC_creator_1', title: 'Cooking Pasta Dinner', isMembersOnly: false, durationSeconds: 3000 },
+    { id: 'exactTopic1', channelId: 'UC_creator_1', title: 'WAN Show Behind The Scenes Highlights', isMembersOnly: false, durationSeconds: 1200 },
+  ];
+  assert.equal(
+    resolvePlayableStreamId(
+      { id: 'lockedWan01', channelId: 'UC_creator_1', title: 'WAN Show Behind The Scenes Part 2', isMembersOnly: true, durationSeconds: 2400 },
+      titleMatchCandidates
+    ),
+    'exactTopic1'
+  );
+});

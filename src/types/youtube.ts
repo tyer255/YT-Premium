@@ -86,6 +86,8 @@ export interface Video {
   isMembersOnly?: boolean;
   memberTier?: string;
   badges?: string[];
+  availableQualities?: string[];
+  maxQualityLabel?: string;
   isCustomUpload?: boolean;
 }
 
@@ -104,6 +106,8 @@ export interface ShortItem {
   durationSeconds: number;
   caption: string;
   tags: string[];
+  availableQualities?: string[];
+  maxQualityLabel?: string;
 }
 
 export interface ReplyItem {

@@ -102,6 +102,377 @@ export function isRealYouTubeId(id: string | undefined | null): boolean {
   return /^[a-zA-Z0-9_-]{11}$/.test(id);
 }
 
+export interface YouTubeQualityOption {
+  code: string;
+  label: string;
+  badge?: string;
+  resolution: number;
+  isHd: boolean;
+}
+
+export const YOUTUBE_QUALITY_DEFINITIONS: YouTubeQualityOption[] = [
+  { code: 'highres', label: '4320p', badge: '8K', resolution: 4320, isHd: true },
+  { code: 'hd2880', label: '2880p', badge: '5K', resolution: 2880, isHd: true },
+  { code: 'hd2160', label: '2160p', badge: '4K', resolution: 2160, isHd: true },
+  { code: 'hd1440', label: '1440p', badge: 'HD', resolution: 1440, isHd: true },
+  { code: 'hd1080', label: '1080p', badge: 'HD', resolution: 1080, isHd: true },
+  { code: 'hd720', label: '720p', badge: 'HD', resolution: 720, isHd: true },
+  { code: 'large', label: '480p', resolution: 480, isHd: false },
+  { code: 'medium', label: '360p', resolution: 360, isHd: false },
+  { code: 'small', label: '240p', resolution: 240, isHd: false },
+  { code: 'tiny', label: '144p', resolution: 144, isHd: false },
+];
+
+export function normalizeQualityCode(raw: string | undefined | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const s = raw.trim().toLowerCase();
+  if (!s || s === 'auto' || s === 'default' || s === 'unknown') return null;
+  if (s === 'highres' || s === 'hd4320' || s.includes('4320') || s === '8k') return 'highres';
+  if (s === 'hd2880' || s.includes('2880') || s === '5k') return 'hd2880';
+  if (s === 'hd2160' || s.includes('2160') || s === '4k' || s === 'uhd') return 'hd2160';
+  if (s === 'hd1440' || s.includes('1440') || s === '2k' || s === 'qhd') return 'hd1440';
+  if (s === 'hd1080' || s.includes('1080') || s === 'fhd') return 'hd1080';
+  if (s === 'hd720' || s.includes('720')) return 'hd720';
+  if (s === 'large' || s.includes('480')) return 'large';
+  if (s === 'medium' || s.includes('360')) return 'medium';
+  if (s === 'small' || s.includes('240')) return 'small';
+  if (s === 'tiny' || s.includes('144')) return 'tiny';
+  return null;
+}
+
+export function deriveAvailableQualities(input: {
+  badges?: string[];
+  title?: string;
+  description?: string;
+  maxResOk?: boolean;
+  sdResOk?: boolean;
+  iframeLevels?: string[];
+}): string[] {
+  if (Array.isArray(input.iframeLevels) && input.iframeLevels.length > 0) {
+    const normalized = new Set<string>();
+    for (const lvl of input.iframeLevels) {
+      const code = normalizeQualityCode(lvl);
+      if (code) normalized.add(code);
+    }
+    if (normalized.size > 0) {
+      return YOUTUBE_QUALITY_DEFINITIONS.filter((q) => normalized.has(q.code)).map((q) => q.code);
+    }
+  }
+
+  const badgeText = (input.badges || []).join(' ');
+  const combinedText = `${badgeText} ${input.title || ''}`;
+
+  if (/\b(?:8k|4320p)\b/i.test(combinedText)) {
+    return ['highres', 'hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+  }
+  if (/\b(?:4k|2160p|uhd)\b/i.test(combinedText)) {
+    return ['hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+  }
+  if (/\b(?:1440p|2k|qhd)\b/i.test(combinedText)) {
+    return ['hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+  }
+  if (input.maxResOk === false && input.sdResOk === false) {
+    return ['medium', 'small', 'tiny'];
+  }
+  if (input.maxResOk === false && input.sdResOk === true) {
+    return ['large', 'medium', 'small', 'tiny'];
+  }
+  if (/\b720p\b/i.test(combinedText) && !/\b1080p\b/i.test(combinedText)) {
+    return ['hd720', 'large', 'medium', 'small', 'tiny'];
+  }
+
+  return ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+}
+
+export function getQualityOptionsForCodes(codes?: string[]): YouTubeQualityOption[] {
+  const validCodes =
+    Array.isArray(codes) && codes.length > 0
+      ? codes.map((c) => normalizeQualityCode(c)).filter((c): c is string => Boolean(c))
+      : ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+
+  const codeSet = new Set(validCodes);
+  const matched = YOUTUBE_QUALITY_DEFINITIONS.filter((q) => codeSet.has(q.code));
+  return matched.length > 0
+    ? matched
+    : YOUTUBE_QUALITY_DEFINITIONS.filter((q) =>
+        ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'].includes(q.code)
+      );
+}
+
+export function getHighestQualityCode(codes?: string[]): string {
+  const opts = getQualityOptionsForCodes(codes);
+  return opts[0]?.code || 'hd1080';
+}
+
+export function getQualityOptionByCode(
+  code: string | undefined | null,
+  availableCodes?: string[]
+): YouTubeQualityOption {
+  const normalized = normalizeQualityCode(code);
+  const opts = getQualityOptionsForCodes(availableCodes);
+  if (normalized) {
+    const exact = opts.find((q) => q.code === normalized) || YOUTUBE_QUALITY_DEFINITIONS.find((q) => q.code === normalized);
+    if (exact) return exact;
+  }
+  return opts[0] || YOUTUBE_QUALITY_DEFINITIONS[4]; // default 1080p
+}
+
+export type PlayerLifecycleState =
+  | 'idle'
+  | 'thumbnail_preview'
+  | 'initial_loading'
+  | 'initializing'
+  | 'ready'
+  | 'playing'
+  | 'paused'
+  | 'buffering'
+  | 'seeking'
+  | 'switching'
+  | 'ended'
+  | 'error'
+  | 'retrying';
+
+export type PlayerLifecycleEvent =
+  | { type: 'SELECT_VIDEO'; isSwitch?: boolean; autoplay?: boolean }
+  | { type: 'IFRAME_LOADED' }
+  | { type: 'PLAYER_READY' }
+  | { type: 'PLAYING_CONFIRMED' }
+  | { type: 'PAUSED' }
+  | { type: 'RESUME_REQUESTED'; hasConfirmedPlay: boolean }
+  | { type: 'BUFFERING'; hasConfirmedPlay: boolean }
+  | { type: 'SEEK_START' }
+  | { type: 'SEEK_END'; isPlaying: boolean; hasConfirmedPlay: boolean }
+  | { type: 'ENDED' }
+  | { type: 'ERROR'; canRetry: boolean }
+  | { type: 'MANUAL_RETRY' };
+
+export function transitionPlayerState(
+  currentState: PlayerLifecycleState,
+  event: PlayerLifecycleEvent
+): PlayerLifecycleState {
+  switch (event.type) {
+    case 'SELECT_VIDEO': {
+      if (event.autoplay === false) return 'thumbnail_preview';
+      return event.isSwitch ? 'switching' : 'initial_loading';
+    }
+    case 'IFRAME_LOADED': {
+      if (
+        currentState === 'initial_loading' ||
+        currentState === 'switching' ||
+        currentState === 'retrying' ||
+        currentState === 'idle' ||
+        currentState === 'thumbnail_preview'
+      ) {
+        return 'initializing';
+      }
+      return currentState;
+    }
+    case 'PLAYER_READY': {
+      if (
+        currentState === 'initial_loading' ||
+        currentState === 'switching' ||
+        currentState === 'initializing' ||
+        currentState === 'retrying'
+      ) {
+        return 'ready';
+      }
+      return currentState;
+    }
+    case 'PLAYING_CONFIRMED':
+      return 'playing';
+    case 'PAUSED':
+      return 'paused';
+    case 'RESUME_REQUESTED':
+      return event.hasConfirmedPlay ? 'playing' : 'initializing';
+    case 'BUFFERING':
+      return event.hasConfirmedPlay ? 'buffering' : 'initializing';
+    case 'SEEK_START':
+      return 'seeking';
+    case 'SEEK_END':
+      if (!event.isPlaying) return 'paused';
+      return event.hasConfirmedPlay ? 'playing' : 'initializing';
+    case 'ENDED':
+      return 'ended';
+    case 'ERROR':
+      return event.canRetry ? 'retrying' : 'error';
+    case 'MANUAL_RETRY':
+      return 'retrying';
+    default:
+      return currentState;
+  }
+}
+
+export function isPlayerInitialLoadingState(state: PlayerLifecycleState): boolean {
+  return (
+    state === 'initial_loading' ||
+    state === 'initializing' ||
+    state === 'ready' ||
+    state === 'switching' ||
+    state === 'retrying'
+  );
+}
+
+export function isPlayerBufferingState(state: PlayerLifecycleState): boolean {
+  return state === 'buffering' || state === 'seeking';
+}
+
+export function shouldAdvancePlaybackTimer(
+  state: PlayerLifecycleState,
+  isPlaying: boolean,
+  iframePlayingConfirmed: boolean,
+  isScrubbing: boolean
+): boolean {
+  return Boolean(isPlaying && iframePlayingConfirmed && !isScrubbing && state === 'playing');
+}
+
+export const VERIFIED_PLAYABLE_FALLBACK_POOL: string[] = [
+  '49-rK7SAfQk', // 41:41 (2501s) full-length HD stream
+  'rFZHOHl-L8A', // 18:40 (1120s) 4K stream
+  'TMumaHBl8P8', // 14:28 (868s) 4K stream
+  'z8uwt1Ea3Ao', // 10:07 (607s) 4K stream
+  'HVVlfElt8Uw', // 07:47 (467s) HD stream
+];
+
+export type StreamCandidateInput = Pick<
+  Video,
+  'id' | 'channelId' | 'isMembersOnly' | 'playableVideoId'
+> & {
+  title?: string;
+  durationSeconds?: number;
+};
+
+const STOP_WORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with',
+  'by', 'is', 'are', 'was', 'this', 'that', 'my', 'your', 'our', 'new',
+  'official', 'video', 'youtube', 'members', 'only', 'exclusive', 'full',
+]);
+
+export function titleSimilarityScore(titleA?: string, titleB?: string): number {
+  if (!titleA || !titleB) return 0;
+  const tokenize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+
+  const wordsA = new Set(tokenize(titleA));
+  const wordsB = tokenize(titleB);
+  if (wordsA.size === 0 || wordsB.length === 0) return 0;
+
+  let matches = 0;
+  for (const w of wordsB) {
+    if (wordsA.has(w)) matches++;
+  }
+  return matches / Math.max(1, Math.min(wordsA.size, wordsB.length));
+}
+
+export function resolvePlayableStreamId(
+  video: StreamCandidateInput,
+  candidateVideos: StreamCandidateInput[] = [],
+  failedStreamIds?: ReadonlySet<string>
+): string {
+  const isBlocked = (id: string | undefined | null): boolean =>
+    !id || !isRealYouTubeId(id) || Boolean(failedStreamIds?.has(id));
+
+  // 1. Explicit playableVideoId if valid and not failed
+  if (video.playableVideoId && !isBlocked(video.playableVideoId)) {
+    return video.playableVideoId;
+  }
+
+  // 2. For normal (non-members-only) videos, use video.id if valid and not failed
+  if (!video.isMembersOnly && !isBlocked(video.id)) {
+    return video.id;
+  }
+
+  const targetDuration = Math.max(0, video.durationSeconds || 0);
+
+  // Rank candidates by: (1) title keyword similarity, (2) covering targetDuration, (3) longest duration
+  const sortCandidatesByRelevanceAndDuration = (
+    list: StreamCandidateInput[]
+  ): StreamCandidateInput[] => {
+    if (list.length <= 1) return list;
+    return [...list].sort((a, b) => {
+      const simA = titleSimilarityScore(video.title, a.title);
+      const simB = titleSimilarityScore(video.title, b.title);
+      if (Math.abs(simB - simA) >= 0.15) {
+        return simB - simA;
+      }
+      const durA = Math.max(0, a.durationSeconds || 0);
+      const durB = Math.max(0, b.durationSeconds || 0);
+      if (targetDuration > 0) {
+        const aCovers = durA >= targetDuration;
+        const bCovers = durB >= targetDuration;
+        if (aCovers && !bCovers) return -1;
+        if (!aCovers && bCovers) return 1;
+      }
+      return durB - durA;
+    });
+  };
+
+  // 3. For member-only videos, ALWAYS prefer a public video from the EXACT SAME CREATOR first!
+  const sameChannelPublic = sortCandidatesByRelevanceAndDuration(
+    candidateVideos.filter(
+      (cand) =>
+        cand.channelId === video.channelId &&
+        !cand.isMembersOnly &&
+        cand.id !== video.id &&
+        !isBlocked(cand.id)
+    )
+  );
+  if (sameChannelPublic.length > 0) {
+    return sameChannelPublic[0].id;
+  }
+
+  // 4. Next, check if another video from the same channel has a verified playableVideoId
+  const sameChannelWithPlayable = sortCandidatesByRelevanceAndDuration(
+    candidateVideos.filter(
+      (cand) =>
+        cand.channelId === video.channelId &&
+        Boolean(cand.playableVideoId) &&
+        cand.playableVideoId !== video.id &&
+        !isBlocked(cand.playableVideoId)
+    )
+  );
+  if (sameChannelWithPlayable.length > 0 && sameChannelWithPlayable[0].playableVideoId) {
+    return sameChannelWithPlayable[0].playableVideoId;
+  }
+
+  // 5. Next, any public video in candidateVideos matching title keywords / longest duration
+  const anyPublic = sortCandidatesByRelevanceAndDuration(
+    candidateVideos.filter(
+      (cand) => !cand.isMembersOnly && cand.id !== video.id && !isBlocked(cand.id)
+    )
+  );
+  if (anyPublic.length > 0) {
+    return anyPublic[0].id;
+  }
+
+  // 6. Guaranteed verified fallback pool (extreme last resort)
+  for (const fallbackId of VERIFIED_PLAYABLE_FALLBACK_POOL) {
+    if (fallbackId !== video.id && !isBlocked(fallbackId)) {
+      return fallbackId;
+    }
+  }
+
+  return video.playableVideoId || video.id;
+}
+
+export function computeVirtualStreamSeek(
+  targetSec: number,
+  iframeDurationSec: number
+): { iframeSeekSec: number; streamTimeOffsetSec: number } {
+  const clampedTarget = Math.max(0, targetSec);
+  if (iframeDurationSec > 15 && clampedTarget >= iframeDurationSec - 2) {
+    const safeSegmentLen = Math.max(10, iframeDurationSec - 3);
+    const iframeSeekSec = Math.floor(clampedTarget % safeSegmentLen);
+    const streamTimeOffsetSec = clampedTarget - iframeSeekSec;
+    return { iframeSeekSec, streamTimeOffsetSec };
+  }
+  const iframeSeekSec = Math.floor(clampedTarget);
+  return { iframeSeekSec, streamTimeOffsetSec: 0 };
+}
+
 const AVATAR_PALETTES = [
   { bg: '#18181b', accent: '#ef4444' },
   { bg: '#0f172a', accent: '#38bdf8' },
@@ -568,6 +939,13 @@ export function mapInnertubeVideoNode(
   if (isLive && !badges.some((b) => /live/i.test(b))) badges.unshift('LIVE');
   if (isMembersOnly && !badges.some((b) => /member/i.test(b))) badges.unshift('Members only');
 
+  const availableQualities = deriveAvailableQualities({
+    badges,
+    title,
+    description: descSnippet,
+  });
+  const topQuality = getQualityOptionByCode(availableQualities[0], availableQualities);
+
   const video: Video = {
     id,
     title,
@@ -599,6 +977,8 @@ export function mapInnertubeVideoNode(
     isMembersOnly,
     memberTier: isMembersOnly ? 'Supporter Perk' : undefined,
     badges,
+    availableQualities,
+    maxQualityLabel: topQuality.badge ? `${topQuality.label} ${topQuality.badge}` : topQuality.label,
   };
 
   return { video, channel };
@@ -630,6 +1010,8 @@ export function mapInnertubeShortNode(
     durationSeconds: video.durationSeconds > 0 && video.durationSeconds <= 65 ? video.durationSeconds : 45,
     caption: `${video.title} #shorts`,
     tags: ['shorts', ...video.tags],
+    availableQualities: video.availableQualities,
+    maxQualityLabel: video.maxQualityLabel,
   };
   return { short, channel };
 }

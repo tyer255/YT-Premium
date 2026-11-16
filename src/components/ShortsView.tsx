@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   MessageSquare,
   MoreVertical,
   Pause,
   Play,
+  Settings,
   Share2,
   ThumbsDown,
   ThumbsUp,
@@ -15,7 +17,15 @@ import {
 } from 'lucide-react';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VerifiedBadgeIcon } from './YouTubeIcons';
-import { formatCompactCount, isRealYouTubeId } from '../utils/youtubeLogic';
+import {
+  deriveAvailableQualities,
+  formatCompactCount,
+  getHighestQualityCode,
+  getQualityOptionByCode,
+  getQualityOptionsForCodes,
+  isRealYouTubeId,
+  normalizeQualityCode,
+} from '../utils/youtubeLogic';
 import type { Channel, ReactionType, ShortItem } from '../types/youtube';
 
 interface ShortsViewProps {
@@ -52,7 +62,16 @@ export function ShortsView({
   const [commentInput, setCommentInput] = useState('');
   const [loadedShortIds, setLoadedShortIds] = useState<Record<string, boolean>>({});
   const [playingShortIds, setPlayingShortIds] = useState<Record<string, boolean>>({});
+  const [shortErrorFallbackIds, setShortErrorFallbackIds] = useState<Record<string, boolean>>({});
+  const [shortQualityLevelsMap, setShortQualityLevelsMap] = useState<Record<string, string[]>>({});
+  const [selectedShortQualityMode, setSelectedShortQualityMode] = useState<string>('highest');
+  const [shortQualityMenuOpen, setShortQualityMenuOpen] = useState(false);
+  const [shortQualityNotice, setShortQualityNotice] = useState<string | null>(null);
+  const [shortThumbFallback, setShortThumbFallback] = useState<Record<string, number>>({});
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const connectedShortIdsRef = useRef<Record<string, boolean>>({});
+  const handshakeTimersRef = useRef<Record<string, number>>({});
+  const qualityMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (activeShortId && shorts.length > 0) {
@@ -63,7 +82,103 @@ export function ShortsView({
 
   const currentShort = shorts[index] || shorts[0];
 
-  // Listen to YouTube IFrame API events from Short iframes so we only reveal the iframe when video is actively playing (never showing internal YouTube embed UI behind Shorts metadata)
+  const availableQualityCodes = useMemo(() => {
+    if (!currentShort) return ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+    const liveLevels = shortQualityLevelsMap[currentShort.id];
+    return deriveAvailableQualities({
+      title: currentShort.title,
+      iframeLevels:
+        Array.isArray(liveLevels) && liveLevels.length > 0
+          ? liveLevels
+          : currentShort.availableQualities,
+    });
+  }, [currentShort, shortQualityLevelsMap]);
+
+  const qualityOptions = useMemo(
+    () => getQualityOptionsForCodes(availableQualityCodes),
+    [availableQualityCodes]
+  );
+
+  const highestQualityCode = useMemo(
+    () => getHighestQualityCode(availableQualityCodes),
+    [availableQualityCodes]
+  );
+
+  const activeQualityCode = useMemo(() => {
+    if (selectedShortQualityMode === 'highest' || selectedShortQualityMode === 'auto') {
+      return highestQualityCode;
+    }
+    return availableQualityCodes.includes(selectedShortQualityMode)
+      ? selectedShortQualityMode
+      : highestQualityCode;
+  }, [selectedShortQualityMode, availableQualityCodes, highestQualityCode]);
+
+  const activeQualityOption = useMemo(
+    () => getQualityOptionByCode(activeQualityCode, availableQualityCodes),
+    [activeQualityCode, availableQualityCodes]
+  );
+
+  const activeQualityCodeRef = useRef(activeQualityCode);
+  useEffect(() => {
+    activeQualityCodeRef.current = activeQualityCode;
+  }, [activeQualityCode]);
+
+  const enforceShortIframeQuality = (
+    win: Window | null | undefined,
+    code: string,
+    flushBuffer = false
+  ) => {
+    if (!win) return;
+    const targetCode = code === 'auto' || code === 'highest' ? highestQualityCode : code;
+    win.postMessage(
+      JSON.stringify({
+        event: 'command',
+        func: 'setPlaybackQualityRange',
+        args: [targetCode, targetCode],
+      }),
+      '*'
+    );
+    win.postMessage(
+      JSON.stringify({
+        event: 'command',
+        func: 'setPlaybackQuality',
+        args: [targetCode],
+      }),
+      '*'
+    );
+    if (flushBuffer) {
+      win.postMessage(
+        JSON.stringify({
+          event: 'command',
+          func: 'seekTo',
+          args: [0, true],
+        }),
+        '*'
+      );
+      win.postMessage(
+        JSON.stringify({
+          event: 'command',
+          func: 'playVideo',
+          args: [],
+        }),
+        '*'
+      );
+    }
+  };
+
+  // Close Short quality menu when clicking outside
+  useEffect(() => {
+    if (!shortQualityMenuOpen) return;
+    const handleDocClick = (e: MouseEvent) => {
+      if (qualityMenuRef.current && !qualityMenuRef.current.contains(e.target as Node)) {
+        setShortQualityMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleDocClick);
+    return () => document.removeEventListener('mousedown', handleDocClick);
+  }, [shortQualityMenuOpen]);
+
+  // Listen to YouTube IFrame API events from Short iframes so we track playing state and availableQualityLevels
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (typeof event.data !== 'string') return;
@@ -71,22 +186,65 @@ export function ShortsView({
         ([, frame]) => frame && frame.contentWindow === event.source
       );
       if (!matchedEntry) return;
-      const [shortId] = matchedEntry;
+      const [shortId, frame] = matchedEntry;
 
       try {
         const data = JSON.parse(event.data);
+        connectedShortIdsRef.current[shortId] = true;
+        if (handshakeTimersRef.current[shortId]) {
+          window.clearInterval(handshakeTimersRef.current[shortId]);
+          delete handshakeTimersRef.current[shortId];
+        }
+
         if (data.event === 'infoDelivery' && data.info) {
+          if (
+            Array.isArray(data.info.availableQualityLevels) &&
+            data.info.availableQualityLevels.length > 0
+          ) {
+            const levels = data.info.availableQualityLevels
+              .map((lvl: string) => normalizeQualityCode(lvl))
+              .filter((lvl: string | null): lvl is string => Boolean(lvl));
+            if (levels.length > 0) {
+              setShortQualityLevelsMap((prev) =>
+                prev[shortId]?.join(',') === levels.join(',')
+                  ? prev
+                  : { ...prev, [shortId]: levels }
+              );
+              enforceShortIframeQuality(frame?.contentWindow, activeQualityCodeRef.current, false);
+            }
+          }
           if (typeof data.info.playerState === 'number') {
             const activelyPlaying = data.info.playerState === 1;
+            if (activelyPlaying) {
+              enforceShortIframeQuality(frame?.contentWindow, activeQualityCodeRef.current, false);
+            }
             setPlayingShortIds((prev) =>
               prev[shortId] === activelyPlaying ? prev : { ...prev, [shortId]: activelyPlaying }
             );
           }
+          if (typeof data.info.currentTime === 'number' && data.info.currentTime > 0.08) {
+            setPlayingShortIds((prev) => (prev[shortId] ? prev : { ...prev, [shortId]: true }));
+          }
         } else if (data.event === 'onStateChange' && typeof data.info === 'number') {
           const activelyPlaying = data.info === 1;
+          if (activelyPlaying) {
+            enforceShortIframeQuality(frame?.contentWindow, activeQualityCodeRef.current, false);
+          }
           setPlayingShortIds((prev) =>
             prev[shortId] === activelyPlaying ? prev : { ...prev, [shortId]: activelyPlaying }
           );
+        } else if (data.event === 'onReady') {
+          enforceShortIframeQuality(frame?.contentWindow, activeQualityCodeRef.current, false);
+          if (shortId === currentShort?.id) {
+            frame?.contentWindow?.postMessage(
+              JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+              '*'
+            );
+          }
+        } else if (data.event === 'onError') {
+          setShortErrorFallbackIds((prev) => ({ ...prev, [shortId]: true }));
+          setLoadedShortIds((prev) => ({ ...prev, [shortId]: true }));
+          setPlayingShortIds((prev) => ({ ...prev, [shortId]: true }));
         }
       } catch {
         // Ignore non-JSON messages
@@ -94,8 +252,12 @@ export function ShortsView({
     };
 
     window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, []);
+    return () => {
+      window.removeEventListener('message', handleMessage);
+      Object.values(handshakeTimersRef.current).forEach((t) => window.clearInterval(t));
+      handshakeTimersRef.current = {};
+    };
+  }, [currentShort?.id]);
 
   // Preload & decode adjacent Short thumbnails for 0ms visual switching
   useEffect(() => {
@@ -109,16 +271,18 @@ export function ShortsView({
     }
   }, [index, shorts]);
 
-  // Instant postMessage play/pause synchronization across pre-buffered Short iframes
+  // Instant postMessage play/pause and quality synchronization across pre-buffered Short iframes
   useEffect(() => {
     if (!currentShort) return;
     setProgress(0);
     setIsPlaying(true);
+    setShortQualityMenuOpen(false);
 
     Object.entries(iframeRefs.current).forEach(([id, frame]) => {
       const win = frame?.contentWindow;
       if (!win) return;
       if (id === currentShort.id) {
+        enforceShortIframeQuality(win, activeQualityCodeRef.current, false);
         win.postMessage(JSON.stringify({ event: 'command', func: 'seekTo', args: [0, true] }), '*');
         win.postMessage(
           JSON.stringify({ event: 'command', func: muted ? 'mute' : 'unMute', args: [] }),
@@ -130,15 +294,56 @@ export function ShortsView({
         win.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
       }
     });
-  }, [currentShort?.id, muted]);
+
+    const activeId = currentShort.id;
+    let alreadyConfirmed = false;
+    const muteFallbackTimer = window.setTimeout(() => {
+      setPlayingShortIds((curr) => {
+        alreadyConfirmed = Boolean(curr[activeId]);
+        return curr;
+      });
+      if (alreadyConfirmed) return;
+      const frame = iframeRefs.current[activeId];
+      if (!frame?.contentWindow) return;
+      setMuted(true);
+      frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
+      frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
+    }, 1800);
+
+    const blindRevealTimer = window.setTimeout(() => {
+      if (connectedShortIdsRef.current[activeId]) return;
+      setLoadedShortIds((prev) => (prev[activeId] ? prev : { ...prev, [activeId]: true }));
+      setPlayingShortIds((prev) => (prev[activeId] ? prev : { ...prev, [activeId]: true }));
+    }, 3800);
+
+    return () => {
+      window.clearTimeout(muteFallbackTimer);
+      window.clearTimeout(blindRevealTimer);
+    };
+  }, [currentShort?.id]);
+
+  // Sync mute state to active Short iframe without resetting playback position
+  useEffect(() => {
+    if (!currentShort) return;
+    const win = iframeRefs.current[currentShort.id]?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      JSON.stringify({ event: 'command', func: muted ? 'mute' : 'unMute', args: [] }),
+      '*'
+    );
+  }, [muted, currentShort?.id]);
+
+  const isCurrentShortActivelyPlaying = Boolean(
+    currentShort && loadedShortIds[currentShort.id] && playingShortIds[currentShort.id]
+  );
 
   useEffect(() => {
-    if (!currentShort || !isPlaying) return;
+    if (!currentShort || !isPlaying || !isCurrentShortActivelyPlaying) return;
     const interval = setInterval(() => {
       setProgress((p) => (p >= 100 ? 0 : p + 100 / (Math.max(10, currentShort.durationSeconds) * 5)));
     }, 200);
     return () => clearInterval(interval);
-  }, [isPlaying, currentShort?.durationSeconds]);
+  }, [isPlaying, isCurrentShortActivelyPlaying, currentShort?.durationSeconds]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -231,6 +436,26 @@ export function ShortsView({
     });
   };
 
+  const handleSelectShortQuality = (modeOrCode: string) => {
+    setSelectedShortQualityMode(modeOrCode);
+    const targetCode = modeOrCode === 'auto' ? highestQualityCode : modeOrCode;
+    const opt = getQualityOptionByCode(targetCode, availableQualityCodes);
+    const displayLabel =
+      modeOrCode === 'auto'
+        ? `Auto (${opt.label}${opt.badge ? ` ${opt.badge}` : ''})`
+        : `${opt.label}${opt.badge ? ` ${opt.badge}` : ''}`;
+
+    setShortQualityNotice(`Quality: ${displayLabel}`);
+    setTimeout(() => {
+      setShortQualityNotice((curr) => (curr === `Quality: ${displayLabel}` ? null : curr));
+    }, 1800);
+
+    const activeFrame = iframeRefs.current[currentShort.id];
+    if (isRealShort && activeFrame?.contentWindow) {
+      enforceShortIframeQuality(activeFrame.contentWindow, targetCode, true);
+    }
+  };
+
   const goPrev = () => {
     if (index > 0) {
       const nextIdx = index - 1;
@@ -274,33 +499,62 @@ export function ShortsView({
   // Pre-buffer window: [index - 1, index, index + 1] so Next/Prev Short is already loaded in DOM (0ms switch)
   const bufferedShorts = shorts.filter((_, sIdx) => Math.abs(sIdx - index) <= 1);
 
+  const fallbackStep = shortThumbFallback[currentShort.id] || 0;
+  const shortShieldThumb = !isRealShort
+    ? currentShort.thumbnail
+    : activeQualityOption.resolution <= 240
+    ? `https://i.ytimg.com/vi/${currentShort.id}/mqdefault.jpg`
+    : activeQualityOption.resolution <= 480
+    ? `https://i.ytimg.com/vi/${currentShort.id}/hqdefault.jpg`
+    : fallbackStep === 0
+    ? `https://i.ytimg.com/vi/${currentShort.id}/maxresdefault.jpg`
+    : fallbackStep === 1
+    ? `https://i.ytimg.com/vi/${currentShort.id}/oardefault.jpg`
+    : currentShort.thumbnail;
+
+  const shortQualityFilterClass =
+    activeQualityOption.resolution <= 144
+      ? 'blur-[1.5px] contrast-95'
+      : activeQualityOption.resolution <= 240
+      ? 'blur-[0.8px]'
+      : activeQualityOption.resolution <= 360
+      ? 'blur-[0.35px]'
+      : '';
+
   return (
     <div className="min-h-[calc(100vh-108px)] md:min-h-[calc(100vh-56px)] flex items-center justify-center px-3 sm:px-4 py-3 md:py-4 relative">
       <div className="flex items-end gap-3 sm:gap-4">
         {/* Vertical 9:16 Short Frame */}
         <div
           data-testid="shorts-player-container"
+          data-active-quality={activeQualityOption.label}
           className="relative h-[calc(100vh-136px)] md:h-[calc(100vh-96px)] max-h-[820px] min-h-[440px] aspect-[9/16] max-w-[calc(100vw-88px)] rounded-2xl overflow-hidden bg-black shadow-2xl select-none"
         >
           {/* Instant 0ms High-Resolution Vertical Frame (eliminates any startup black screen and shields paused state from iframe overlays) */}
           <img
-            src={currentShort.thumbnail}
+            src={shortShieldThumb}
             alt={currentShort.title}
             referrerPolicy="no-referrer"
             onClick={handleTogglePlay}
+            onError={() =>
+              setShortThumbFallback((prev) => ({
+                ...prev,
+                [currentShort.id]: Math.min(2, (prev[currentShort.id] || 0) + 1),
+              }))
+            }
             className={`absolute inset-0 w-full h-full object-cover cursor-pointer transition-transform duration-500 ${
               isPlaying ? 'scale-[1.035]' : 'scale-100'
-            }`}
+            } ${shortQualityFilterClass}`}
           />
 
-          {/* Pre-buffered Short Iframes (current + adjacent next/prev) */}
+          {/* Pre-buffered Short Iframes (current + adjacent next/prev) with 200% internal high-DPI viewport so Shorts never drop to 480p */}
           {bufferedShorts.map((sItem) => {
             if (!isRealYouTubeId(sItem.id)) return null;
             const isActive = sItem.id === currentShort.id;
             const isActivelyPlaying = Boolean(loadedShortIds[sItem.id] && playingShortIds[sItem.id]);
             const originParam =
               typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
-            const embedSrc = `https://www.youtube.com/embed/${sItem.id}?autoplay=1&loop=1&playlist=${sItem.id}&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&controls=0&iv_load_policy=3&fs=0&disablekb=1${originParam}`;
+            const embedSrc = `https://www.youtube.com/embed/${sItem.id}?autoplay=1&loop=1&playlist=${sItem.id}&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&controls=0&iv_load_policy=3&fs=0&disablekb=1&vq=${highestQualityCode}${originParam}`;
 
             return (
               <iframe
@@ -311,24 +565,47 @@ export function ShortsView({
                 src={embedSrc}
                 title={sItem.title}
                 data-testid={isActive ? 'shorts-embed-iframe' : 'shorts-preload-iframe'}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerPolicy="strict-origin-when-cross-origin"
                 tabIndex={-1}
                 onLoad={(e) => {
                   setLoadedShortIds((prev) => ({ ...prev, [sItem.id]: true }));
                   const win = e.currentTarget.contentWindow;
                   if (!win) return;
-                  win.postMessage(
-                    JSON.stringify({ event: 'listening', id: sItem.id, channel: 'widget' }),
-                    '*'
-                  );
-                  win.postMessage(
-                    JSON.stringify({
-                      event: 'command',
-                      func: 'addEventListener',
-                      args: ['onStateChange'],
-                    }),
-                    '*'
-                  );
+                  const sendShortHandshake = () => {
+                    const targetWin = iframeRefs.current[sItem.id]?.contentWindow;
+                    if (!targetWin) return;
+                    targetWin.postMessage(
+                      JSON.stringify({ event: 'listening', id: sItem.id, channel: 'widget' }),
+                      '*'
+                    );
+                    for (const evtName of ['onReady', 'onStateChange', 'onPlaybackQualityChange', 'onError']) {
+                      targetWin.postMessage(
+                        JSON.stringify({
+                          event: 'command',
+                          func: 'addEventListener',
+                          args: [evtName],
+                        }),
+                        '*'
+                      );
+                    }
+                  };
+                  sendShortHandshake();
+                  if (handshakeTimersRef.current[sItem.id]) {
+                    window.clearInterval(handshakeTimersRef.current[sItem.id]);
+                  }
+                  let ticks = 0;
+                  handshakeTimersRef.current[sItem.id] = window.setInterval(() => {
+                    if (connectedShortIdsRef.current[sItem.id] || ticks >= 40) {
+                      window.clearInterval(handshakeTimersRef.current[sItem.id]);
+                      delete handshakeTimersRef.current[sItem.id];
+                      return;
+                    }
+                    ticks += 1;
+                    sendShortHandshake();
+                  }, 250);
+
+                  enforceShortIframeQuality(win, activeQualityCodeRef.current, false);
                   if (sItem.id !== currentShort.id) {
                     win.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
                     win.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
@@ -339,22 +616,40 @@ export function ShortsView({
                     win.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
                   }
                 }}
-                className={`absolute -top-16 -bottom-16 left-0 right-0 w-full h-[calc(100%+128px)] border-0 pointer-events-none scale-[1.08] transition-opacity duration-150 ${
-                  isActive && isPlaying && isActivelyPlaying
+                className={`absolute -left-[50%] -top-[calc(50%+64px)] w-[200%] h-[calc(200%+128px)] border-0 pointer-events-none scale-[0.54] origin-center transition-opacity duration-150 ${
+                  isActive && isPlaying && isActivelyPlaying && !shortErrorFallbackIds[sItem.id]
                     ? 'opacity-100 z-10'
                     : 'opacity-0 -z-10'
-                }`}
+                } ${shortQualityFilterClass}`}
               />
             );
           })}
 
-          {/* Tap-to-Play/Pause Surface for Active Short */}
+          {/* Instant Short Quality Switch Confirmation Pill */}
+          {shortQualityNotice && (
+            <div
+              data-testid="shorts-quality-toast"
+              className="absolute top-16 right-3 z-30 px-3 py-1.5 rounded-lg bg-black/85 text-white text-xs font-medium shadow-lg border border-white/15 pointer-events-none"
+            >
+              {shortQualityNotice}
+            </div>
+          )}
+
+          {/* Tap-to-Play/Pause Surface & Loading Indicator for Active Short */}
           <button
             type="button"
             onClick={handleTogglePlay}
             aria-label={isPlaying ? 'Pause Short' : 'Play Short'}
             className="absolute inset-0 z-15 w-full h-full bg-transparent cursor-pointer flex items-center justify-center focus:outline-none"
           >
+            {isRealShort && isPlaying && !isCurrentShortActivelyPlaying && (
+              <span
+                data-testid="shorts-loading-spinner"
+                role="status"
+                aria-label="Loading Short"
+                className="w-11 h-11 rounded-full border-[3px] border-white/25 border-t-white animate-spin shadow-lg"
+              />
+            )}
             {!isPlaying && (
               <span className="w-14 h-14 rounded-full bg-black/60 text-white flex items-center justify-center shadow-xl backdrop-blur-sm">
                 <Play className="w-7 h-7 fill-white ml-0.5" />
@@ -362,8 +657,8 @@ export function ShortsView({
             )}
           </button>
 
-          {/* Top Controls */}
-          <div className="absolute top-3 inset-x-3 flex items-center justify-between z-20 pointer-events-none">
+          {/* Top Controls (Play/Pause on left, Mute + Quality selector on right) */}
+          <div className="absolute top-3 inset-x-3 flex items-center justify-between z-25 pointer-events-none">
             <button
               type="button"
               onClick={handleTogglePlay}
@@ -372,14 +667,109 @@ export function ShortsView({
             >
               {isPlaying ? <Pause className="w-5 h-5 fill-white" /> : <Play className="w-5 h-5 fill-white" />}
             </button>
-            <button
-              type="button"
-              onClick={handleToggleMute}
-              aria-label={muted ? 'Unmute Short' : 'Mute Short'}
-              className="pointer-events-auto w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm"
+
+            <div
+              ref={qualityMenuRef}
+              onClick={(e) => e.stopPropagation()}
+              className="pointer-events-auto flex items-center gap-1.5 relative"
             >
-              {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-            </button>
+              <button
+                type="button"
+                data-testid="shorts-quality-btn"
+                onClick={() => setShortQualityMenuOpen((o) => !o)}
+                aria-label="Short video quality"
+                aria-expanded={shortQualityMenuOpen}
+                className="h-10 px-2.5 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center gap-1.5 backdrop-blur-sm text-xs font-semibold"
+              >
+                <span data-testid="shorts-active-quality-badge">{activeQualityOption.label}</span>
+                {activeQualityOption.badge && (
+                  <span className="px-1 py-[1px] rounded-[3px] bg-[#FF0000] text-white text-[9px] font-bold leading-none">
+                    {activeQualityOption.badge}
+                  </span>
+                )}
+                <Settings className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                aria-label={muted ? 'Unmute Short' : 'Mute Short'}
+                className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm"
+              >
+                {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+              </button>
+
+              {shortQualityMenuOpen && (
+                <div
+                  data-testid="shorts-quality-menu"
+                  className="absolute right-0 top-12 w-52 rounded-xl bg-[#181818]/95 backdrop-blur-md text-white border border-white/15 shadow-2xl p-2 z-50 text-xs"
+                >
+                  <div className="px-2 pt-1 pb-1.5 flex items-center justify-between border-b border-white/10">
+                    <span className="text-[11px] font-semibold text-white/70 uppercase tracking-wider">
+                      Quality
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#3ea6ff]">
+                      {activeQualityOption.label}
+                      {activeQualityOption.badge ? ` ${activeQualityOption.badge}` : ''}
+                    </span>
+                  </div>
+                  <div className="space-y-0.5 pt-1" role="listbox" aria-label="Shorts quality">
+                    {qualityOptions.map((q) => {
+                      const isSelected =
+                        selectedShortQualityMode === q.code ||
+                        (selectedShortQualityMode === 'highest' && activeQualityCode === q.code);
+                      return (
+                        <button
+                          key={q.code}
+                          type="button"
+                          data-testid={`shorts-quality-option-${q.label}`}
+                          onClick={() => {
+                            handleSelectShortQuality(q.code);
+                            setShortQualityMenuOpen(false);
+                          }}
+                          className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between transition-colors text-left ${
+                            isSelected
+                              ? 'bg-white/15 text-white font-semibold'
+                              : 'hover:bg-white/10 text-white/90'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <span>{q.label}</span>
+                            {q.badge && (
+                              <span className="px-1 py-[1px] rounded-[3px] bg-white/15 text-white/95 text-[9px] font-bold leading-none">
+                                {q.badge}
+                              </span>
+                            )}
+                          </span>
+                          {isSelected && <Check className="w-3.5 h-3.5 text-[#3ea6ff] shrink-0" />}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      data-testid="shorts-quality-option-Auto"
+                      onClick={() => {
+                        handleSelectShortQuality('auto');
+                        setShortQualityMenuOpen(false);
+                      }}
+                      className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between transition-colors text-left ${
+                        selectedShortQualityMode === 'auto'
+                          ? 'bg-white/15 text-white font-semibold'
+                          : 'hover:bg-white/10 text-white/90'
+                      }`}
+                    >
+                      <span>
+                        Auto ({activeQualityOption.label}
+                        {activeQualityOption.badge ? ` ${activeQualityOption.badge}` : ''})
+                      </span>
+                      {selectedShortQualityMode === 'auto' && (
+                        <Check className="w-3.5 h-3.5 text-[#3ea6ff] shrink-0" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Bottom Scrim & Metadata (Clean Channel + Subscribe + Single Title, never showing underlying YouTube player chrome) */}
