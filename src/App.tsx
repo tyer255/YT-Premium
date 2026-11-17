@@ -9,6 +9,7 @@ import { ShortsView } from './components/ShortsView';
 import {
   ChannelView,
   HistoryView,
+  MembershipCreatorView,
   PlaylistDetailView,
   PlaylistsIndexView,
   SearchView,
@@ -22,16 +23,18 @@ import {
   ShareModal,
   UploadVideoModal,
   VoiceSearchModal,
-  YouTubeAuthModal,
 } from './components/Modals';
 import { ShortsOutlineIcon } from './components/YouTubeIcons';
 import { CATEGORY_CHIPS } from './constants/youtubeConfig';
 import {
+  deduplicateChannelsList,
   deriveAvailableQualities,
   filterVideos,
   getBackLabelForView,
   getQualityOptionByCode,
+  hasChannelUnseenNewUploads,
   isRealYouTubeId,
+  sortSubscribedCreatorsByLatestUpload,
 } from './utils/youtubeLogic';
 import {
   fetchClientChannelFallback,
@@ -52,16 +55,25 @@ import type {
   Playlist,
   ReactionType,
   ShortItem,
+  SubscriptionNotificationPref,
   ThemeMode,
+  UserSubscriptionAccountState,
   Video,
 } from './types/youtube';
 
 const STORAGE_KEY = 'yt_live_state_v3';
+const LOCAL_PROFILE_KEY = 'local_device';
 
 interface PersistedState {
   theme: ThemeMode;
   subscribedIds: string[];
+  subscribedChannelsMap: Record<string, Channel>;
+  notificationPrefs: Record<string, SubscriptionNotificationPref>;
   joinedChannelIds: string[];
+  joinedChannelsMap: Record<string, Channel>;
+  joinedTierMap: Record<string, string>;
+  viewedVideoIds: string[];
+  acknowledgedChannelAt: Record<string, number>;
   watchLaterIds: string[];
   likedVideoIds: string[];
   reactions: Record<string, ReactionType>;
@@ -139,15 +151,24 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null
   return (await res.json()) as T;
 }
 
-function loadInitialState(): PersistedState {
+function loadLocalAppState(): PersistedState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw =
+      localStorage.getItem(STORAGE_KEY) ||
+      localStorage.getItem(`${STORAGE_KEY}_local_device`) ||
+      localStorage.getItem(`${STORAGE_KEY}_meenasuneeta1982@gmail.com`);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
       return {
         theme: parsed.theme === 'dark' ? 'dark' : 'light',
-        subscribedIds: parsed.subscribedIds ?? [],
-        joinedChannelIds: parsed.joinedChannelIds ?? [],
+        subscribedIds: Array.isArray(parsed.subscribedIds) ? Array.from(new Set(parsed.subscribedIds)) : [],
+        subscribedChannelsMap: parsed.subscribedChannelsMap && typeof parsed.subscribedChannelsMap === 'object' ? parsed.subscribedChannelsMap : {},
+        notificationPrefs: parsed.notificationPrefs && typeof parsed.notificationPrefs === 'object' ? parsed.notificationPrefs : {},
+        joinedChannelIds: Array.isArray(parsed.joinedChannelIds) ? Array.from(new Set(parsed.joinedChannelIds)) : [],
+        joinedChannelsMap: parsed.joinedChannelsMap && typeof parsed.joinedChannelsMap === 'object' ? parsed.joinedChannelsMap : {},
+        joinedTierMap: parsed.joinedTierMap && typeof parsed.joinedTierMap === 'object' ? parsed.joinedTierMap : {},
+        viewedVideoIds: Array.isArray(parsed.viewedVideoIds) ? Array.from(new Set(parsed.viewedVideoIds)) : [],
+        acknowledgedChannelAt: parsed.acknowledgedChannelAt && typeof parsed.acknowledgedChannelAt === 'object' ? parsed.acknowledgedChannelAt : {},
         watchLaterIds: parsed.watchLaterIds ?? [],
         likedVideoIds: parsed.likedVideoIds ?? [],
         reactions: parsed.reactions ?? {},
@@ -167,7 +188,13 @@ function loadInitialState(): PersistedState {
   return {
     theme: 'light',
     subscribedIds: [],
+    subscribedChannelsMap: {},
+    notificationPrefs: {},
     joinedChannelIds: [],
+    joinedChannelsMap: {},
+    joinedTierMap: {},
+    viewedVideoIds: [],
+    acknowledgedChannelAt: {},
     watchLaterIds: [],
     likedVideoIds: [],
     reactions: {},
@@ -182,7 +209,7 @@ function loadInitialState(): PersistedState {
 }
 
 export default function App() {
-  const [state, setState] = useState<PersistedState>(loadInitialState);
+  const [state, setState] = useState<PersistedState>(loadLocalAppState);
   const [activeView, setActiveView] = useState<NavView>('home');
   const [viewHistory, setViewHistory] = useState<
     Array<{ view: NavView; videoId?: string; channelId?: string; searchQuery?: string }>
@@ -220,6 +247,7 @@ export default function App() {
   const [activeVideoId, setActiveVideoId] = useState<string>('');
   const [activeShortId, setActiveShortId] = useState<string | null>(null);
   const [activeChannelId, setActiveChannelId] = useState<string>('');
+  const [activeMembershipCreatorId, setActiveMembershipCreatorId] = useState<string>('');
   const [hiddenVideoIds, setHiddenVideoIds] = useState<string[]>([]);
   const [queueIds, setQueueIds] = useState<string[]>([]);
   const [isVideoOpen, setIsVideoOpen] = useState<boolean>(false);
@@ -229,16 +257,6 @@ export default function App() {
   const [shareTarget, setShareTarget] = useState<{ id: string; title: string; startSeconds?: number } | null>(null);
   const [savePlaylistVideoId, setSavePlaylistVideoId] = useState<string | null>(null);
   const [membershipChannelId, setMembershipChannelId] = useState<string | null>(null);
-  const [authModalChannelId, setAuthModalChannelId] = useState<string | null>(null);
-  const [authModalError, setAuthModalError] = useState<string | null>(null);
-  const [isSubscribingAuth, setIsSubscribingAuth] = useState(false);
-  const [youtubeAccessToken, setYoutubeAccessToken] = useState<string>(() => {
-    try {
-      return localStorage.getItem('yt_oauth_access_token') || '';
-    } catch {
-      return '';
-    }
-  });
   const [uploadOpen, setUploadOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -250,12 +268,13 @@ export default function App() {
   const videoRequestSeqRef = useRef<number>(0);
   const channelRequestSeqRef = useRef<number>(0);
   const searchRequestSeqRef = useRef<number>(0);
+  const prefetchedSubChannelIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     activeVideoIdRef.current = activeVideoId;
   }, [activeVideoId]);
 
-  // Persist user actions in localStorage
+  // Persist user actions in localStorage (no login required)
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -263,6 +282,66 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [state]);
+
+  // Load & sync local subscription and membership state with backend on startup
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const res = await fetchJson<{ ok?: boolean; state?: UserSubscriptionAccountState }>(
+        `/api/youtube/user-state?accountId=${encodeURIComponent(LOCAL_PROFILE_KEY)}`
+      ).catch(() => null);
+      if (cancelled || !res?.ok || !res.state) return;
+      const remote = res.state;
+      setState((prev) => {
+        const hasRemoteData =
+          remote.subscribedIds.length > 0 ||
+          remote.joinedChannelIds.length > 0 ||
+          Object.keys(remote.subscribedChannelsMap || {}).length > 0 ||
+          Object.keys(remote.joinedChannelsMap || {}).length > 0;
+        const hasLocalData = prev.subscribedIds.length > 0 || prev.joinedChannelIds.length > 0;
+
+        if (hasLocalData && !hasRemoteData) {
+          fetch('/api/youtube/user-state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              accountId: LOCAL_PROFILE_KEY,
+              state: {
+                accountId: LOCAL_PROFILE_KEY,
+                subscribedIds: prev.subscribedIds,
+                subscribedChannelsMap: prev.subscribedChannelsMap,
+                notificationPrefs: prev.notificationPrefs,
+                joinedChannelIds: prev.joinedChannelIds,
+                joinedChannelsMap: prev.joinedChannelsMap,
+                joinedTierMap: prev.joinedTierMap,
+                viewedVideoIds: prev.viewedVideoIds,
+                acknowledgedChannelAt: prev.acknowledgedChannelAt,
+                updatedAt: Date.now(),
+              },
+            }),
+          }).catch(() => {});
+          return prev;
+        }
+
+        if (!hasRemoteData) return prev;
+
+        return {
+          ...prev,
+          subscribedIds: Array.from(new Set([...prev.subscribedIds, ...remote.subscribedIds])),
+          subscribedChannelsMap: { ...remote.subscribedChannelsMap, ...prev.subscribedChannelsMap },
+          notificationPrefs: { ...remote.notificationPrefs, ...prev.notificationPrefs },
+          joinedChannelIds: Array.from(new Set([...prev.joinedChannelIds, ...remote.joinedChannelIds])),
+          joinedChannelsMap: { ...remote.joinedChannelsMap, ...prev.joinedChannelsMap },
+          joinedTierMap: { ...remote.joinedTierMap, ...prev.joinedTierMap },
+          viewedVideoIds: Array.from(new Set([...prev.viewedVideoIds, ...remote.viewedVideoIds])),
+          acknowledgedChannelAt: { ...remote.acknowledgedChannelAt, ...prev.acknowledgedChannelAt },
+        };
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Apply Tailwind v4 .dark class on <html>
   useEffect(() => {
@@ -525,10 +604,16 @@ export default function App() {
     }, 2400);
   };
 
-  const allChannels = useMemo(
-    () => mergeById(apiChannels, [LOCAL_UPLOAD_CHANNEL]),
-    [apiChannels]
-  );
+  const allChannels = useMemo(() => {
+    const cachedSubChannels = Object.values(state.subscribedChannelsMap || {});
+    const cachedJoinedChannels = Object.values(state.joinedChannelsMap || {});
+    return deduplicateChannelsList([
+      ...apiChannels,
+      ...cachedSubChannels,
+      ...cachedJoinedChannels,
+      LOCAL_UPLOAD_CHANNEL,
+    ]);
+  }, [apiChannels, state.subscribedChannelsMap, state.joinedChannelsMap]);
 
   const allVideos = useMemo(
     () => mergeById(state.userVideos, apiVideos),
@@ -573,17 +658,45 @@ export default function App() {
     return Array.from(new Set([...liveSuggestions, ...titles, ...chNames]));
   }, [searchQuery, visibleVideos, allChannels, liveSuggestions]);
 
-  const subscribedChannels = useMemo(
-    () => allChannels.filter((c) => state.subscribedIds.includes(c.id)),
-    [allChannels, state.subscribedIds]
-  );
+  const subscribedChannels = useMemo(() => {
+    const raw = deduplicateChannelsList([
+      ...Object.values(state.subscribedChannelsMap || {}),
+      ...allChannels.filter((c) => state.subscribedIds.includes(c.id)),
+    ]).filter((c) => state.subscribedIds.includes(c.id));
+    return sortSubscribedCreatorsByLatestUpload(
+      raw,
+      visibleVideos,
+      state.viewedVideoIds,
+      state.acknowledgedChannelAt
+    );
+  }, [allChannels, state.subscribedIds, state.subscribedChannelsMap, visibleVideos, state.viewedVideoIds, state.acknowledgedChannelAt]);
+
+  const joinedChannels = useMemo(() => {
+    return deduplicateChannelsList([
+      ...Object.values(state.joinedChannelsMap || {}),
+      ...allChannels.filter((c) => state.joinedChannelIds.includes(c.id)),
+    ]).filter((c) => state.joinedChannelIds.includes(c.id));
+  }, [allChannels, state.joinedChannelIds, state.joinedChannelsMap]);
+
+  const unseenChannelIds = useMemo(() => {
+    return subscribedChannels
+      .filter((ch) =>
+        hasChannelUnseenNewUploads(
+          ch,
+          visibleVideos,
+          state.viewedVideoIds,
+          state.acknowledgedChannelAt
+        )
+      )
+      .map((ch) => ch.id);
+  }, [subscribedChannels, visibleVideos, state.viewedVideoIds, state.acknowledgedChannelAt]);
 
   const pushCurrentToHistory = () => {
     setViewHistory((prev) => {
       const snap = {
         view: activeView,
         videoId: activeVideoId,
-        channelId: activeChannelId,
+        channelId: activeView === 'membership_creator' ? activeMembershipCreatorId : activeChannelId,
         searchQuery: submittedSearch,
       };
       const last = prev[prev.length - 1];
@@ -603,20 +716,29 @@ export default function App() {
   const handleGoBack = () => {
     const prevEntry = viewHistory[viewHistory.length - 1];
     if (!prevEntry) {
+      setSearchQuery('');
       setActiveView('home');
       setMobileDrawerOpen(false);
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
       return;
     }
     setViewHistory((prev) => prev.slice(0, -1));
-    // Only change activeVideoId when navigating back to a previous Watch page ("Back to previous video").
-    // When collapsing the currently opened video into the Mini Player (going back to search, home, channel, etc.),
-    // preserve the currently playing/paused video in the Mini Player!
     if (prevEntry.view === 'watch' && prevEntry.videoId) {
       setActiveVideoId(prevEntry.videoId);
     }
-    if (prevEntry.channelId) setActiveChannelId(prevEntry.channelId);
-    if (typeof prevEntry.searchQuery === 'string') setSubmittedSearch(prevEntry.searchQuery);
+    if (prevEntry.channelId) {
+      if (prevEntry.view === 'membership_creator') {
+        setActiveMembershipCreatorId(prevEntry.channelId);
+      } else {
+        setActiveChannelId(prevEntry.channelId);
+      }
+    }
+    if (typeof prevEntry.searchQuery === 'string') {
+      setSubmittedSearch(prevEntry.searchQuery);
+      setSearchQuery(prevEntry.view === 'home' ? '' : prevEntry.searchQuery);
+    } else if (prevEntry.view === 'home') {
+      setSearchQuery('');
+    }
     setActiveView(prevEntry.view);
     setMobileDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -625,6 +747,9 @@ export default function App() {
   const navigateTo = (view: NavView) => {
     if (view !== activeView) {
       pushCurrentToHistory();
+    }
+    if (view === 'home') {
+      setSearchQuery('');
     }
     if (view === 'shorts') {
       setIsVideoOpen(false);
@@ -644,6 +769,28 @@ export default function App() {
     }
   };
 
+  const syncAccountStateToBackend = (nextState: PersistedState) => {
+    fetch('/api/youtube/user-state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accountId: LOCAL_PROFILE_KEY,
+        state: {
+          accountId: LOCAL_PROFILE_KEY,
+          subscribedIds: nextState.subscribedIds,
+          subscribedChannelsMap: nextState.subscribedChannelsMap,
+          notificationPrefs: nextState.notificationPrefs,
+          joinedChannelIds: nextState.joinedChannelIds,
+          joinedChannelsMap: nextState.joinedChannelsMap,
+          joinedTierMap: nextState.joinedTierMap,
+          viewedVideoIds: nextState.viewedVideoIds,
+          acknowledgedChannelAt: nextState.acknowledgedChannelAt,
+          updatedAt: Date.now(),
+        },
+      }),
+    }).catch(() => {});
+  };
+
   const handleOpenVideo = (videoId: string) => {
     if (activeView !== 'watch' || activeVideoId !== videoId) {
       pushCurrentToHistory();
@@ -654,15 +801,22 @@ export default function App() {
     setMobileDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 
-    if (!state.historyPaused) {
-      setState((prev) => ({
+    setState((prev) => {
+      const nextViewed = Array.from(new Set([videoId, ...(prev.viewedVideoIds || [])])).slice(0, 500);
+      const nextHistory = state.historyPaused
+        ? prev.history
+        : [
+            { videoId, watchedAt: Date.now(), progressPercent: 10 },
+            ...prev.history.filter((h) => h.videoId !== videoId),
+          ];
+      const nextState: PersistedState = {
         ...prev,
-        history: [
-          { videoId, watchedAt: Date.now(), progressPercent: 10 },
-          ...prev.history.filter((h) => h.videoId !== videoId),
-        ],
-      }));
-    }
+        viewedVideoIds: nextViewed,
+        history: nextHistory,
+      };
+      syncAccountStateToBackend(nextState);
+      return nextState;
+    });
   };
 
   const handleExpandMiniplayer = () => {
@@ -899,106 +1053,284 @@ export default function App() {
     })();
   };
 
-  const performYouTubeSubscribeRequest = async (channelId: string, tokenOverride?: string) => {
-    const ch = allChannels.find((c) => c.id === channelId);
-    if (channelId === 'ch_local') {
-      setState((prev) => {
-        const exists = prev.subscribedIds.includes(channelId);
-        showToast(exists ? `Unsubscribed from ${ch?.name || 'channel'}` : `Subscribed to ${ch?.name || 'channel'}`);
-        return {
-          ...prev,
-          subscribedIds: exists
-            ? prev.subscribedIds.filter((id) => id !== channelId)
-            : [...prev.subscribedIds, channelId],
-        };
-      });
+  const resolveChannelMetadata = (channelId: string): Channel => {
+    const existing =
+      allChannels.find((c) => c.id === channelId) ||
+      state.subscribedChannelsMap[channelId] ||
+      state.joinedChannelsMap[channelId];
+    if (existing) return existing;
+
+    const vMatch = allVideos.find((v) => v.channelId === channelId);
+    const sMatch = allShorts.find((s) => s.channelId === channelId);
+    const name = vMatch?.channelName || sMatch?.channelName || 'YouTube Creator';
+    return {
+      id: channelId,
+      name,
+      handle: sMatch?.channelHandle || `@${name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 18) || 'creator'}`,
+      verified: Boolean(vMatch?.channelVerified || sMatch?.channelVerified),
+      subscribers: 0,
+      avatarUrl: vMatch?.channelAvatar || sMatch?.channelAvatar,
+      avatarBg: '#18181b',
+      avatarText: name.slice(0, 2).toUpperCase(),
+      avatarAccent: '#ef4444',
+      bannerGradient: 'from-zinc-900 to-neutral-900',
+      description: '',
+      joinedDate: '',
+      totalViews: '',
+    };
+  };
+
+  const ensureCreatorDataLoadedInBackground = (channelId: string, nameHint?: string) => {
+    if (!channelId || channelId === 'ch_local' || prefetchedSubChannelIdsRef.current.has(channelId)) {
       return;
     }
-
-    const isAlreadySubscribed = state.subscribedIds.includes(channelId);
-    const effectiveToken = (tokenOverride ?? youtubeAccessToken).trim();
-
-    try {
-      const res = await fetch('/api/youtube/subscribe', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
-        },
-        body: JSON.stringify({
-          channelId,
-          action: isAlreadySubscribed ? 'unsubscribe' : 'subscribe',
-          accessToken: effectiveToken || undefined,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-
-      if (res.ok && data?.ok) {
-        if (tokenOverride) {
-          setYoutubeAccessToken(tokenOverride);
-          try {
-            localStorage.setItem('yt_oauth_access_token', tokenOverride);
-          } catch {
-            // ignore
-          }
-        }
-        setAuthModalChannelId(null);
-        setAuthModalError(null);
+    prefetchedSubChannelIdsRef.current.add(channelId);
+    const querySuffix = nameHint ? `?name=${encodeURIComponent(nameHint)}` : '';
+    (async () => {
+      const data = await fetchJson<{
+        channel?: Channel;
+        videos?: Video[];
+        memberVideos?: Video[];
+      }>(`/api/youtube/channel/${encodeURIComponent(channelId)}${querySuffix}`).catch(() => null);
+      if (!data) return;
+      if (data.channel) {
+        setApiChannels((prev) => mergeById([data.channel!], prev));
         setState((prev) => {
-          const exists = prev.subscribedIds.includes(channelId);
+          const nextSubMap = { ...prev.subscribedChannelsMap };
+          const nextJoinMap = { ...prev.joinedChannelsMap };
+          if (prev.subscribedIds.includes(channelId) || nextSubMap[channelId]) {
+            nextSubMap[channelId] = { ...data.channel!, id: channelId };
+          }
+          if (prev.joinedChannelIds.includes(channelId) || nextJoinMap[channelId]) {
+            nextJoinMap[channelId] = { ...data.channel!, id: channelId, hasMembership: true };
+          }
           return {
             ...prev,
-            subscribedIds: exists
-              ? prev.subscribedIds.filter((id) => id !== channelId)
-              : [...prev.subscribedIds, channelId],
+            subscribedChannelsMap: nextSubMap,
+            joinedChannelsMap: nextJoinMap,
           };
         });
-        showToast(
-          isAlreadySubscribed
-            ? `Unsubscribed from ${ch?.name || 'channel'}`
-            : `Subscribed to ${ch?.name || 'channel'}`
-        );
-        return;
+      }
+      if (Array.isArray(data.videos) && data.videos.length > 0) {
+        setApiVideos((prev) => mergeById(data.videos!, prev));
+        setChannelVideosMap((prev) => ({
+          ...prev,
+          [channelId]: data.videos!,
+        }));
+      }
+      if (Array.isArray(data.memberVideos) && data.memberVideos.length > 0) {
+        setApiVideos((prev) => mergeById(data.memberVideos!, prev));
+        setChannelMemberVideosMap((prev) => ({
+          ...prev,
+          [channelId]: data.memberVideos!,
+        }));
+      }
+    })();
+  };
+
+  // Eagerly load latest videos for subscribed/joined creators on startup so blue dots and feed are populated
+  useEffect(() => {
+    const ids = Array.from(new Set([...state.subscribedIds, ...state.joinedChannelIds]));
+    for (const chId of ids.slice(0, 6)) {
+      const ch = state.subscribedChannelsMap[chId] || state.joinedChannelsMap[chId] || allChannels.find((c) => c.id === chId);
+      ensureCreatorDataLoadedInBackground(chId, ch?.name);
+    }
+  }, [state.subscribedIds.length, state.joinedChannelIds.length]);
+
+  // Simulated App-Level Subscribe (Never calls YouTube Data API v3 or OAuth, Never modifies real subscriber count)
+  const handleToggleSubscribe = (channelId: string) => {
+    if (!channelId) return;
+    const ch = resolveChannelMetadata(channelId);
+    const isAlreadySubscribed = state.subscribedIds.includes(channelId);
+    const nextAction = isAlreadySubscribed ? 'unsubscribe' : 'subscribe';
+
+    setState((prev) => {
+      const exists = prev.subscribedIds.includes(channelId);
+      const nextSubscribedIds = exists
+        ? prev.subscribedIds.filter((id) => id !== channelId)
+        : Array.from(new Set([channelId, ...prev.subscribedIds]));
+      const nextSubscribedChannelsMap = { ...prev.subscribedChannelsMap };
+      const nextNotificationPrefs = { ...prev.notificationPrefs };
+
+      if (!exists) {
+        // Keep real subscriber count untouched!
+        nextSubscribedChannelsMap[channelId] = ch;
+        if (!nextNotificationPrefs[channelId]) {
+          nextNotificationPrefs[channelId] = 'personalized';
+        }
       }
 
-      // Authorization unavailable or invalid token: never fake a subscription state!
-      if (tokenOverride) {
-        setAuthModalError(data?.error || 'Could not authorize subscription with the provided token.');
-      } else {
-        setAuthModalError(null);
-        setAuthModalChannelId(channelId);
-        showToast('Sign in with an authorized YouTube account to subscribe');
-      }
-    } catch {
-      if (tokenOverride) {
-        setAuthModalError('Network error while contacting YouTube subscription endpoint.');
-      } else {
-        setAuthModalError(null);
-        setAuthModalChannelId(channelId);
-        showToast('Sign in with an authorized YouTube account to subscribe');
-      }
+      const nextState: PersistedState = {
+        ...prev,
+        subscribedIds: nextSubscribedIds,
+        subscribedChannelsMap: nextSubscribedChannelsMap,
+        notificationPrefs: nextNotificationPrefs,
+      };
+      return nextState;
+    });
+
+    fetch('/api/youtube/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accountId: LOCAL_PROFILE_KEY,
+        channelId,
+        action: nextAction,
+        channel: ch,
+      }),
+    }).catch(() => {});
+
+    if (!isAlreadySubscribed) {
+      ensureCreatorDataLoadedInBackground(channelId, ch.name);
+      showToast(`Subscription added (${ch.name})`);
+    } else {
+      showToast(`Subscription removed (${ch.name})`);
     }
   };
 
-  const handleToggleSubscribe = (channelId: string) => {
-    void performYouTubeSubscribeRequest(channelId);
+  const handleChangeNotificationPref = (
+    channelId: string,
+    pref: SubscriptionNotificationPref
+  ) => {
+    const ch = resolveChannelMetadata(channelId);
+    setState((prev) => {
+      const nextState: PersistedState = {
+        ...prev,
+        notificationPrefs: {
+          ...prev.notificationPrefs,
+          [channelId]: pref,
+        },
+      };
+      return nextState;
+    });
+
+    fetch('/api/youtube/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accountId: LOCAL_PROFILE_KEY,
+        channelId,
+        action: 'notification',
+        notificationPref: pref,
+        channel: ch,
+      }),
+    }).catch(() => {});
+
+    const label = pref === 'all' ? 'All notifications' : pref === 'none' ? 'Notifications turned off' : 'Personalized notifications';
+    showToast(`${label} for ${ch.name}`);
   };
 
-  const handleJoinChannel = (channelId: string, tierName: string) => {
-    const ch = allChannels.find((c) => c.id === channelId);
+  // Simulated App-Level Membership Join (100% Independent from Subscribe!)
+  const handleJoinChannel = (channelId: string, tierName: string = 'Member') => {
+    if (!channelId) return;
+    const ch = resolveChannelMetadata(channelId);
+
     setState((prev) => {
-      const already = prev.joinedChannelIds.includes(channelId);
-      const nextJoined = already ? prev.joinedChannelIds : [...prev.joinedChannelIds, channelId];
-      const nextSubs = prev.subscribedIds.includes(channelId)
-        ? prev.subscribedIds
-        : [...prev.subscribedIds, channelId];
+      const nextJoinedIds = Array.from(new Set([channelId, ...prev.joinedChannelIds]));
+      const nextJoinedMap = {
+        ...prev.joinedChannelsMap,
+        [channelId]: { ...ch, hasMembership: true },
+      };
+      const nextTierMap = {
+        ...prev.joinedTierMap,
+        [channelId]: tierName,
+      };
       return {
         ...prev,
-        joinedChannelIds: nextJoined,
-        subscribedIds: nextSubs,
+        joinedChannelIds: nextJoinedIds,
+        joinedChannelsMap: nextJoinedMap,
+        joinedTierMap: nextTierMap,
       };
     });
-    showToast(`Joined ${ch?.name || 'channel'} (${tierName})`);
+
+    fetch('/api/youtube/membership', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accountId: LOCAL_PROFILE_KEY,
+        channelId,
+        action: 'join',
+        tier: tierName,
+        channel: { ...ch, hasMembership: true },
+      }),
+    }).catch(() => {});
+
+    ensureCreatorDataLoadedInBackground(channelId, ch.name);
+    showToast(`Joined ${ch.name} (${tierName})`);
+  };
+
+  // Leave Membership without affecting normal Subscription status
+  const handleLeaveChannel = (channelId: string) => {
+    if (!channelId) return;
+    const ch = resolveChannelMetadata(channelId);
+
+    setState((prev) => {
+      const nextJoinedIds = prev.joinedChannelIds.filter((id) => id !== channelId);
+      const nextTierMap = { ...prev.joinedTierMap };
+      delete nextTierMap[channelId];
+      return {
+        ...prev,
+        joinedChannelIds: nextJoinedIds,
+        joinedTierMap: nextTierMap,
+      };
+    });
+
+    fetch('/api/youtube/membership', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accountId: LOCAL_PROFILE_KEY,
+        channelId,
+        action: 'leave',
+      }),
+    }).catch(() => {});
+
+    showToast(`Left ${ch.name} membership`);
+  };
+
+  const handleOpenMembershipCreator = (channelId: string) => {
+    if (!channelId) return;
+    if (activeView !== 'membership_creator' || activeMembershipCreatorId !== channelId) {
+      pushCurrentToHistory();
+    }
+    const ch = resolveChannelMetadata(channelId);
+    setActiveMembershipCreatorId(channelId);
+    setActiveView('membership_creator');
+    setMobileDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    ensureCreatorDataLoadedInBackground(channelId, ch.name);
+  };
+
+  const handleAcknowledgeChannelUploads = (channelId: string) => {
+    if (!channelId) return;
+    setState((prev) => {
+      const nextState: PersistedState = {
+        ...prev,
+        acknowledgedChannelAt: {
+          ...prev.acknowledgedChannelAt,
+          [channelId]: Date.now(),
+        },
+      };
+      syncAccountStateToBackend(nextState);
+      return nextState;
+    });
+  };
+
+  const handleAcknowledgeAllUploads = () => {
+    const now = Date.now();
+    setState((prev) => {
+      const nextAck: Record<string, number> = { ...prev.acknowledgedChannelAt };
+      for (const id of prev.subscribedIds) {
+        nextAck[id] = now;
+      }
+      const nextState: PersistedState = {
+        ...prev,
+        acknowledgedChannelAt: nextAck,
+      };
+      syncAccountStateToBackend(nextState);
+      return nextState;
+    });
+    showToast('Marked all new uploads as seen');
   };
 
   const handleReactVideo = (videoId: string, target: 'like' | 'dislike') => {
@@ -1191,12 +1523,21 @@ export default function App() {
     : LOCAL_UPLOAD_CHANNEL;
 
   const currentProfileChannel =
-    allChannels.find((c) => c.id === activeChannelId) || allChannels[0] || LOCAL_UPLOAD_CHANNEL;
+    allChannels.find((c) => c.id === activeChannelId) ||
+    state.subscribedChannelsMap[activeChannelId] ||
+    state.joinedChannelsMap[activeChannelId] ||
+    (activeChannelId ? resolveChannelMetadata(activeChannelId) : allChannels[0]) ||
+    LOCAL_UPLOAD_CHANNEL;
+  const currentMembershipCreatorChannel =
+    allChannels.find((c) => c.id === activeMembershipCreatorId) ||
+    state.joinedChannelsMap[activeMembershipCreatorId] ||
+    state.subscribedChannelsMap[activeMembershipCreatorId] ||
+    currentProfileChannel;
   const membershipTargetChannel = membershipChannelId
-    ? allChannels.find((c) => c.id === membershipChannelId) || currentWatchChannel
-    : null;
-  const authTargetChannel = authModalChannelId
-    ? allChannels.find((c) => c.id === authModalChannelId) || currentProfileChannel
+    ? allChannels.find((c) => c.id === membershipChannelId) ||
+      state.joinedChannelsMap[membershipChannelId] ||
+      state.subscribedChannelsMap[membershipChannelId] ||
+      currentWatchChannel
     : null;
 
   const homeGridCols = sidebarExpanded
@@ -1268,18 +1609,19 @@ export default function App() {
           onOpenChannel={handleOpenChannel}
           onOpenFeedback={() => setFeedbackOpen(true)}
           subscribedChannels={subscribedChannels}
+          unseenChannelIds={unseenChannelIds}
         />
 
         <main className="flex-1 min-w-0">
           {activeView === 'home' && (
             <div>
               {/* Sticky Category Chips Bar */}
-              <div className="sticky top-14 z-30 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-sm px-4 sm:px-6 h-14 flex items-center gap-2">
+              <div className="sticky top-14 z-30 yt-liquid-glass-subbar px-4 sm:px-6 h-14 flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => chipsRef.current?.scrollBy({ left: -220, behavior: 'smooth' })}
                   aria-label="Scroll categories left"
-                  className="hidden sm:flex w-8 h-8 rounded-full items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
+                  className="hidden sm:flex w-8 h-8 rounded-full items-center justify-center yt-liquid-glass-pill shrink-0"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1292,10 +1634,10 @@ export default function App() {
                         type="button"
                         onClick={() => setActiveCategory(chip)}
                         aria-pressed={active}
-                        className={`h-8 px-3 rounded-lg text-[14px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        className={`h-8 px-3.5 rounded-lg text-[14px] font-medium whitespace-nowrap shrink-0 transition-all ${
                           active
-                            ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                            : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                            ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] shadow-sm'
+                            : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
                         }`}
                       >
                         {chip}
@@ -1307,7 +1649,7 @@ export default function App() {
                   type="button"
                   onClick={() => chipsRef.current?.scrollBy({ left: 220, behavior: 'smooth' })}
                   aria-label="Scroll categories right"
-                  className="hidden sm:flex w-8 h-8 rounded-full items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
+                  className="hidden sm:flex w-8 h-8 rounded-full items-center justify-center yt-liquid-glass-pill shrink-0"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1429,7 +1771,9 @@ export default function App() {
               initialLiveChat={apiLiveChat}
               channels={allChannels}
               isSubscribed={state.subscribedIds.includes(currentWatchChannel.id)}
+              notificationPref={state.notificationPrefs[currentWatchChannel.id] || 'personalized'}
               onToggleSubscribe={handleToggleSubscribe}
+              onChangeNotificationPref={handleChangeNotificationPref}
               isMember={state.joinedChannelIds.includes(currentWatchChannel.id)}
               onOpenMembership={(channelId) => setMembershipChannelId(channelId)}
               reaction={state.reactions[currentWatchVideo.id] || null}
@@ -1484,6 +1828,52 @@ export default function App() {
               videos={visibleVideos}
               channels={allChannels}
               subscribedChannelIds={state.subscribedIds}
+              subscribedChannelsList={subscribedChannels}
+              notificationPrefs={state.notificationPrefs}
+              onToggleSubscribe={handleToggleSubscribe}
+              onChangeNotificationPref={handleChangeNotificationPref}
+              joinedChannelIds={state.joinedChannelIds}
+              joinedChannelsList={joinedChannels}
+              joinedTierMap={state.joinedTierMap}
+              onOpenMembershipCreator={handleOpenMembershipCreator}
+              onLeaveMembership={handleLeaveChannel}
+              viewedVideoIds={state.viewedVideoIds}
+              acknowledgedChannelAt={state.acknowledgedChannelAt}
+              onAcknowledgeChannelUploads={handleAcknowledgeChannelUploads}
+              onAcknowledgeAllUploads={handleAcknowledgeAllUploads}
+              handlers={sharedCardHandlers}
+            />
+          )}
+
+          {activeView === 'membership_creator' && (
+            <MembershipCreatorView
+              channel={currentMembershipCreatorChannel}
+              memberVideos={
+                (
+                  channelMemberVideosMap[currentMembershipCreatorChannel.id] ||
+                  visibleVideos.filter(
+                    (v) =>
+                      (v.channelId === currentMembershipCreatorChannel.id ||
+                        (v.channelName &&
+                          v.channelName.toLowerCase() ===
+                            currentMembershipCreatorChannel.name.toLowerCase())) &&
+                      v.isMembersOnly
+                  )
+                ).filter((v) => !hiddenVideoIds.includes(v.id))
+              }
+              isLoadingMemberVideos={isChannelLoading}
+              isSubscribed={state.subscribedIds.includes(currentMembershipCreatorChannel.id)}
+              notificationPref={
+                state.notificationPrefs[currentMembershipCreatorChannel.id] || 'personalized'
+              }
+              onToggleSubscribe={handleToggleSubscribe}
+              onChangeNotificationPref={handleChangeNotificationPref}
+              isMember={state.joinedChannelIds.includes(currentMembershipCreatorChannel.id)}
+              memberTier={state.joinedTierMap[currentMembershipCreatorChannel.id] || 'Member'}
+              onOpenMembershipModal={(channelId) => setMembershipChannelId(channelId)}
+              onLeaveMembership={handleLeaveChannel}
+              onBack={() => navigateTo('subscriptions')}
+              onGoHome={() => navigateTo('home')}
               handlers={sharedCardHandlers}
             />
           )}
@@ -1561,6 +1951,9 @@ export default function App() {
               subscribedChannelIds={state.subscribedIds}
               onToggleSubscribe={handleToggleSubscribe}
               isSearching={isSearching}
+              onBack={handleGoBack}
+              backLabel={getBackLabelForView(viewHistory[viewHistory.length - 1]?.view)}
+              onGoHome={() => navigateTo('home')}
               handlers={sharedCardHandlers}
             />
           )}
@@ -1586,10 +1979,16 @@ export default function App() {
               isLoadingMoreVideos={isLoadingMoreChannelVideos}
               onLoadMoreVideos={handleLoadMoreChannelVideos}
               isSubscribed={state.subscribedIds.includes(currentProfileChannel.id)}
+              notificationPref={state.notificationPrefs[currentProfileChannel.id] || 'personalized'}
               onToggleSubscribe={handleToggleSubscribe}
+              onChangeNotificationPref={handleChangeNotificationPref}
               isMember={state.joinedChannelIds.includes(currentProfileChannel.id)}
               onOpenMembership={(channelId) => setMembershipChannelId(channelId)}
+              onOpenMembershipCreator={handleOpenMembershipCreator}
               onOpenShort={handleOpenShort}
+              onBack={handleGoBack}
+              backLabel={getBackLabelForView(viewHistory[viewHistory.length - 1]?.view)}
+              onGoHome={() => navigateTo('home')}
               handlers={sharedCardHandlers}
             />
           )}
@@ -1608,7 +2007,9 @@ export default function App() {
               }
               onResetAppData={() => {
                 localStorage.removeItem(STORAGE_KEY);
-                setState(loadInitialState());
+                const fresh = loadLocalAppState();
+                setState(fresh);
+                syncAccountStateToBackend(fresh);
                 showToast('Preferences restored');
               }}
             />
@@ -1619,7 +2020,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar (<768px, compact 48px, strictly Home/Shorts/Subscriptions/You) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-12 bg-white dark:bg-[#0f0f0f] border-t border-black/10 dark:border-white/10 grid grid-cols-4"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-12 yt-liquid-glass-header border-t border-black/10 dark:border-white/10 grid grid-cols-4"
       >
         {[
           { id: 'home' as NavView, label: 'Home', icon: <Home className="w-5 h-5" /> },
@@ -1660,7 +2061,10 @@ export default function App() {
             : []
         }
         isMember={membershipTargetChannel ? state.joinedChannelIds.includes(membershipTargetChannel.id) : false}
+        activeTier={membershipTargetChannel ? state.joinedTierMap[membershipTargetChannel.id] || 'Member' : 'Member'}
         onJoinChannel={handleJoinChannel}
+        onLeaveChannel={handleLeaveChannel}
+        onOpenMembershipPage={handleOpenMembershipCreator}
         onPlayVideo={handleOpenVideo}
         onClose={() => setMembershipChannelId(null)}
       />
@@ -1693,26 +2097,6 @@ export default function App() {
 
       <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
 
-      <YouTubeAuthModal
-        open={Boolean(authModalChannelId)}
-        channel={authTargetChannel}
-        errorMessage={authModalError}
-        isSubmitting={isSubscribingAuth}
-        onSubmitToken={async (token) => {
-          if (!authModalChannelId) return;
-          setIsSubscribingAuth(true);
-          try {
-            await performYouTubeSubscribeRequest(authModalChannelId, token);
-          } finally {
-            setIsSubscribingAuth(false);
-          }
-        }}
-        onClose={() => {
-          setAuthModalChannelId(null);
-          setAuthModalError(null);
-        }}
-      />
-
       {/* Hidden 1x1 YouTube Player Cache Warmer (warms base.js & first Short/Video in background so playback has 0ms cold-start delay) */}
       {activeView !== 'watch' && activeView !== 'shorts' && !isVideoOpen && (apiShorts[0]?.id || apiVideos[0]?.id) && (
         <iframe
@@ -1728,7 +2112,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-16 md:bottom-6 left-6 z-50 px-4 py-2.5 rounded-lg bg-[#212121] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] text-sm font-medium shadow-xl"
+          className="fixed bottom-16 md:bottom-6 left-6 z-50 px-4 py-2.5 rounded-xl yt-liquid-glass-dark text-white text-sm font-medium"
         >
           {toast}
         </div>

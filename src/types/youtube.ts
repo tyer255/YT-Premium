@@ -4,6 +4,7 @@ export type NavView =
   | 'home'
   | 'shorts'
   | 'subscriptions'
+  | 'membership_creator'
   | 'history'
   | 'playlists'
   | 'watch_later'
@@ -12,6 +13,29 @@ export type NavView =
   | 'search'
   | 'channel'
   | 'settings';
+
+export type SubscriptionNotificationPref = 'all' | 'personalized' | 'none';
+
+export interface UserAccountProfile {
+  id: string;
+  name: string;
+  email: string;
+  handle: string;
+  avatarColor: string;
+}
+
+export interface UserSubscriptionAccountState {
+  accountId: string;
+  subscribedIds: string[];
+  subscribedChannelsMap: Record<string, Channel>;
+  notificationPrefs: Record<string, SubscriptionNotificationPref>;
+  joinedChannelIds: string[];
+  joinedChannelsMap: Record<string, Channel>;
+  joinedTierMap: Record<string, string>;
+  viewedVideoIds: string[];
+  acknowledgedChannelAt: Record<string, number>;
+  updatedAt: number;
+}
 
 export type ReactionType = 'like' | 'dislike' | null;
 

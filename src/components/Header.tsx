@@ -150,7 +150,7 @@ export function Header({
   }
 
   return (
-    <header className="sticky top-0 z-40 h-14 px-2 sm:px-4 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-sm flex items-center justify-between gap-2 sm:gap-4">
+    <header className="sticky top-0 z-40 h-14 px-2 sm:px-4 yt-liquid-glass-header flex items-center justify-between gap-2 sm:gap-4">
       {/* Left: Hamburger + YouTube Logo */}
       <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
         <button
@@ -175,10 +175,10 @@ export function Header({
       <div ref={searchBoxRef} className="hidden sm:flex items-center flex-1 max-w-[660px] mx-2 relative">
         <form onSubmit={handleFormSubmit} className="flex flex-1 items-center">
           <div
-            className={`flex flex-1 items-center h-10 rounded-l-full border bg-white dark:bg-[#121212] transition-colors ${
+            className={`flex flex-1 items-center h-10 rounded-l-full border bg-white/80 dark:bg-[#121212]/80 backdrop-blur-md transition-colors ${
               searchFocused
                 ? 'border-[#1c62b9] pl-4 pr-2 shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]'
-                : 'border-[#ccc] dark:border-[#303030] pl-4 pr-2'
+                : 'border-black/15 dark:border-white/15 pl-4 pr-2'
             }`}
           >
             {searchFocused && <Search className="w-4 h-4 text-[#606060] dark:text-[#aaa] mr-3 shrink-0" />}
@@ -208,7 +208,7 @@ export function Header({
           <button
             type="submit"
             aria-label="Search"
-            className="h-10 w-16 rounded-r-full border border-l-0 border-[#ccc] dark:border-[#303030] bg-[#f8f8f8] dark:bg-[#222222] hover:bg-[#f0f0f0] dark:hover:bg-[#303030] flex items-center justify-center transition-colors shrink-0"
+            className="h-10 w-16 rounded-r-full border border-l-0 border-black/15 dark:border-white/15 yt-liquid-glass-pill flex items-center justify-center transition-colors shrink-0"
           >
             <Search className="w-5 h-5 text-[#0f0f0f] dark:text-[#f1f1f1]" strokeWidth={1.75} />
           </button>
@@ -219,18 +219,18 @@ export function Header({
           onClick={onOpenVoiceSearch}
           aria-label="Search with your voice"
           title="Search with your voice"
-          className="ml-3 w-10 h-10 rounded-full bg-[#f2f2f2] dark:bg-[#222222] hover:bg-[#e5e5e5] dark:hover:bg-[#303030] flex items-center justify-center transition-colors shrink-0"
+          className="ml-3 w-10 h-10 rounded-full yt-liquid-glass-pill flex items-center justify-center transition-colors shrink-0"
         >
           <Mic className="w-5 h-5 text-[#0f0f0f] dark:text-[#f1f1f1]" />
         </button>
 
         {/* Search Suggestions Popover */}
         {searchFocused && filteredDropdownItems.length > 0 && (
-          <div className="absolute left-0 right-14 top-11 bg-white dark:bg-[#212121] rounded-xl shadow-[0_4px_20px_rgba(0,0,0,0.16)] border border-black/10 dark:border-white/10 py-2 z-50">
+          <div className="absolute left-0 right-14 top-11 yt-liquid-glass-popover rounded-2xl py-2 z-50">
             {filteredDropdownItems.map((item) => (
               <div
                 key={item.text}
-                className="flex items-center justify-between px-4 py-1.5 hover:bg-[#f2f2f2] dark:hover:bg-[#383838]"
+                className="flex items-center justify-between px-4 py-1.5 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
               >
                 <button
                   type="button"
@@ -281,21 +281,21 @@ export function Header({
             onClick={() => setOpenMenu(openMenu === 'create' ? null : 'create')}
             aria-label="Create"
             aria-expanded={openMenu === 'create'}
-            className="h-9 w-9 sm:w-auto sm:px-3.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] flex items-center justify-center sm:gap-1.5 text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] transition-colors whitespace-nowrap shrink-0"
+            className="h-9 w-9 sm:w-auto sm:px-3.5 rounded-full yt-liquid-glass-pill flex items-center justify-center sm:gap-1.5 text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] whitespace-nowrap shrink-0"
           >
             <Plus className="w-5 h-5" strokeWidth={1.75} />
             <span className="hidden sm:inline">Create</span>
           </button>
 
           {openMenu === 'create' && (
-            <div className="absolute right-0 top-11 w-52 bg-white dark:bg-[#282828] rounded-xl shadow-[0_4px_24px_rgba(0,0,0,0.18)] border border-black/10 dark:border-white/10 py-2 z-50">
+            <div className="absolute right-0 top-11 w-52 yt-liquid-glass-popover rounded-2xl py-2 z-50">
               <button
                 type="button"
                 onClick={() => {
                   setOpenMenu(null);
                   onOpenUpload();
                 }}
-                className="w-full px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-[#f2f2f2] dark:hover:bg-[#3e3e3e] text-left"
+                className="w-full px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-black/5 dark:hover:bg-white/10 text-left transition-colors"
               >
                 <Upload className="w-4 h-4" />
                 <span>Upload video</span>
@@ -306,7 +306,7 @@ export function Header({
                   setOpenMenu(null);
                   onNavigate('playlists');
                 }}
-                className="w-full px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-[#f2f2f2] dark:hover:bg-[#3e3e3e] text-left"
+                className="w-full px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-black/5 dark:hover:bg-white/10 text-left transition-colors"
               >
                 <Video className="w-4 h-4" />
                 <span>Your playlists</span>
@@ -333,7 +333,7 @@ export function Header({
           </button>
 
           {openMenu === 'notifications' && (
-            <div className="absolute right-0 top-11 w-[360px] max-w-[92vw] bg-white dark:bg-[#282828] rounded-xl shadow-[0_6px_28px_rgba(0,0,0,0.2)] border border-black/10 dark:border-white/10 z-50 overflow-hidden">
+            <div className="absolute right-0 top-11 w-[360px] max-w-[92vw] yt-liquid-glass-popover rounded-2xl z-50 overflow-hidden">
               <div className="px-4 py-3 border-b border-black/10 dark:border-white/10 flex items-center justify-between">
                 <h2 className="text-base font-medium">Notifications</h2>
                 {unreadCount > 0 && (
@@ -367,7 +367,7 @@ export function Header({
                           setOpenMenu(null);
                           onOpenVideo(item.videoId);
                         }}
-                        className={`w-full px-4 py-3 flex items-start gap-3 text-left hover:bg-[#f2f2f2] dark:hover:bg-[#3a3a3a] transition-colors ${
+                        className={`w-full px-4 py-3 flex items-start gap-3 text-left hover:bg-black/5 dark:hover:bg-white/10 transition-colors ${
                           !item.read ? 'bg-[#065fd4]/[0.04] dark:bg-[#3ea6ff]/[0.06]' : ''
                         }`}
                       >
@@ -393,12 +393,13 @@ export function Header({
           )}
         </div>
 
-        {/* Neutral Account Menu (NO profile picture, NO S / Suneeta Meena, NO Studio/Music/Download) */}
+        {/* Preferences & Quick Navigation Menu (No Login Required) */}
         <div className="relative">
           <button
             type="button"
+            data-testid="account-menu-button"
             onClick={() => setOpenMenu(openMenu === 'account' ? null : 'account')}
-            aria-label="Account menu"
+            aria-label="Preferences menu"
             aria-expanded={openMenu === 'account'}
             className="w-9 h-9 rounded-full flex items-center justify-center ml-1 hover:bg-black/10 dark:hover:bg-white/10 transition-colors focus-visible:outline-2 focus-visible:outline-[#065fd4]"
           >
@@ -406,7 +407,10 @@ export function Header({
           </button>
 
           {openMenu === 'account' && (
-            <div className="absolute right-0 top-11 w-64 bg-white dark:bg-[#282828] rounded-xl shadow-[0_6px_28px_rgba(0,0,0,0.22)] border border-black/10 dark:border-white/10 py-2 z-50">
+            <div
+              data-testid="account-menu-popover"
+              className="absolute right-0 top-11 w-64 yt-liquid-glass-popover rounded-2xl py-2 z-50"
+            >
               <div className="py-1.5 border-b border-black/10 dark:border-white/10">
                 <button
                   type="button"
@@ -425,11 +429,22 @@ export function Header({
                   type="button"
                   onClick={() => {
                     setOpenMenu(null);
-                    onNavigate('playlists');
+                    onNavigate('subscriptions');
                   }}
                   className="w-full px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-[#f2f2f2] dark:hover:bg-[#3e3e3e] text-left"
                 >
                   <User className="w-4 h-4" />
+                  <span>Your subscriptions & memberships</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onNavigate('playlists');
+                  }}
+                  className="w-full px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-[#f2f2f2] dark:hover:bg-[#3e3e3e] text-left"
+                >
+                  <Video className="w-4 h-4" />
                   <span>Your library</span>
                 </button>
               </div>

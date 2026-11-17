@@ -957,7 +957,7 @@ export function mapInnertubeVideoNode(
     durationSeconds: isLive ? 0 : durationSec || 0,
     views: parsedViews,
     uploadedAt: publishedText,
-    uploadedTimestamp: Date.now() - Math.floor(Math.random() * 604800_000),
+    uploadedTimestamp: parsePublishedTextToTimestamp(publishedText),
     category: options.category || (isLive ? 'Live' : isMembersOnly ? 'Members only' : 'Tech'),
     tags: [
       options.category?.toLowerCase() || 'youtube',
@@ -982,6 +982,183 @@ export function mapInnertubeVideoNode(
   };
 
   return { video, channel };
+}
+
+export function parsePublishedTextToTimestamp(
+  publishedText: string | undefined | null,
+  referenceNowMs: number = Date.now()
+): number {
+  if (!publishedText || typeof publishedText !== 'string') {
+    return referenceNowMs - 86_400_000;
+  }
+  const raw = publishedText.trim().toLowerCase();
+  if (!raw) return referenceNowMs - 86_400_000;
+
+  if (raw.includes('live now') || raw.includes('streaming live') || raw === 'just now' || raw === 'now') {
+    return referenceNowMs;
+  }
+  if (raw.includes('yesterday')) {
+    return referenceNowMs - 86_400_000;
+  }
+
+  const relMatch = raw.match(/(\d+(?:\.\d+)?)\s*(second|sec|minute|min|hour|hr|day|week|wk|month|mo|year|yr)s?\b/i);
+  if (relMatch) {
+    const amount = parseFloat(relMatch[1]);
+    const unit = relMatch[2].toLowerCase();
+    const MINUTE = 60_000;
+    const HOUR = 60 * MINUTE;
+    const DAY = 24 * HOUR;
+    let deltaMs = DAY;
+    if (unit.startsWith('sec')) deltaMs = amount * 1000;
+    else if (unit.startsWith('min')) deltaMs = amount * MINUTE;
+    else if (unit.startsWith('hour') || unit.startsWith('hr')) deltaMs = amount * HOUR;
+    else if (unit.startsWith('day')) deltaMs = amount * DAY;
+    else if (unit.startsWith('week') || unit.startsWith('wk')) deltaMs = amount * 7 * DAY;
+    else if (unit.startsWith('month') || unit.startsWith('mo')) deltaMs = amount * 30 * DAY;
+    else if (unit.startsWith('year') || unit.startsWith('yr')) deltaMs = amount * 365 * DAY;
+    return Math.max(1000, Math.round(referenceNowMs - deltaMs));
+  }
+
+  const parsedDate = Date.parse(publishedText);
+  if (!Number.isNaN(parsedDate) && parsedDate > 0) {
+    return parsedDate;
+  }
+
+  // Fallback for "Recently"
+  return referenceNowMs - 12 * 3600_000;
+}
+
+export function getChannelVideosForCreator(
+  channel: Pick<Channel, 'id' | 'name'>,
+  videos: Video[]
+): Video[] {
+  const seen = new Set<string>();
+  const normName = (channel.name || '').trim().toLowerCase();
+  const matched: Video[] = [];
+
+  for (const v of videos) {
+    if (!v || !v.id || seen.has(v.id)) continue;
+    const sameId = Boolean(channel.id && v.channelId === channel.id);
+    const sameName = Boolean(normName && v.channelName && v.channelName.trim().toLowerCase() === normName);
+    if (sameId || sameName) {
+      seen.add(v.id);
+      matched.push(v);
+    }
+  }
+
+  return matched.sort((a, b) => b.uploadedTimestamp - a.uploadedTimestamp);
+}
+
+export function getChannelLatestUploadTimestamp(
+  channel: Pick<Channel, 'id' | 'name'>,
+  videos: Video[]
+): number {
+  const creatorVideos = getChannelVideosForCreator(channel, videos);
+  if (creatorVideos.length === 0) return 0;
+  return creatorVideos[0].uploadedTimestamp || 0;
+}
+
+export function hasChannelUnseenNewUploads(
+  channel: Pick<Channel, 'id' | 'name'>,
+  videos: Video[],
+  viewedVideoIds: string[] = [],
+  acknowledgedChannelAt: Record<string, number> = {}
+): boolean {
+  const creatorVideos = getChannelVideosForCreator(channel, videos);
+  if (creatorVideos.length === 0) return false;
+
+  const ackTimestamp = acknowledgedChannelAt[channel.id] || 0;
+  const viewedSet = new Set(viewedVideoIds);
+
+  // Check the creator's newest uploads (up to 3 most recent uploads)
+  const recentUploads = creatorVideos.slice(0, 3);
+  return recentUploads.some(
+    (v) => !viewedSet.has(v.id) && (v.uploadedTimestamp || 0) > ackTimestamp
+  );
+}
+
+export function deduplicateChannelsList(channels: Channel[]): Channel[] {
+  const byId = new Map<string, Channel>();
+  for (const ch of channels) {
+    if (!ch || !ch.id) continue;
+    const existing = byId.get(ch.id);
+    if (!existing) {
+      byId.set(ch.id, ch);
+    } else {
+      // Keep the richer channel metadata without ever altering real subscriber count
+      byId.set(ch.id, {
+        ...existing,
+        ...ch,
+        subscribers: ch.subscribers > 0 ? ch.subscribers : existing.subscribers,
+        avatarUrl: ch.avatarUrl || existing.avatarUrl,
+        bannerUrl: ch.bannerUrl || existing.bannerUrl,
+        hasMembership: Boolean(ch.hasMembership || existing.hasMembership),
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function sortSubscribedCreatorsByLatestUpload(
+  channels: Channel[],
+  videos: Video[],
+  viewedVideoIds: string[] = [],
+  acknowledgedChannelAt: Record<string, number> = {}
+): Channel[] {
+  const unique = deduplicateChannelsList(channels);
+  return [...unique].sort((a, b) => {
+    const latestA = getChannelLatestUploadTimestamp(a, videos);
+    const latestB = getChannelLatestUploadTimestamp(b, videos);
+    const hasUploadsA = latestA > 0;
+    const hasUploadsB = latestB > 0;
+
+    if (hasUploadsA && !hasUploadsB) return -1;
+    if (!hasUploadsA && hasUploadsB) return 1;
+
+    const unseenA = hasChannelUnseenNewUploads(a, videos, viewedVideoIds, acknowledgedChannelAt);
+    const unseenB = hasChannelUnseenNewUploads(b, videos, viewedVideoIds, acknowledgedChannelAt);
+
+    if (latestB !== latestA) {
+      return latestB - latestA;
+    }
+    if (unseenA && !unseenB) return -1;
+    if (!unseenA && unseenB) return 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export function buildSubscriptionFeedVideos(
+  subscribedChannels: Channel[],
+  videos: Video[],
+  selectedChannelId: string | 'ALL' = 'ALL'
+): Video[] {
+  const uniqueChannels = deduplicateChannelsList(subscribedChannels);
+  const targetChannels =
+    selectedChannelId === 'ALL'
+      ? uniqueChannels
+      : uniqueChannels.filter((c) => c.id === selectedChannelId);
+
+  if (targetChannels.length === 0) return [];
+
+  const idSet = new Set(targetChannels.map((c) => c.id));
+  const nameSet = new Set(
+    targetChannels.map((c) => (c.name || '').trim().toLowerCase()).filter(Boolean)
+  );
+
+  const seenVideoIds = new Set<string>();
+  const feed: Video[] = [];
+
+  for (const v of videos) {
+    if (!v || !v.id || seenVideoIds.has(v.id)) continue;
+    const matchById = idSet.has(v.channelId);
+    const matchByName = Boolean(v.channelName && nameSet.has(v.channelName.trim().toLowerCase()));
+    if (matchById || matchByName) {
+      seenVideoIds.add(v.id);
+      feed.push(v);
+    }
+  }
+
+  return feed.sort((a, b) => b.uploadedTimestamp - a.uploadedTimestamp);
 }
 
 export function mapInnertubeShortNode(
@@ -1100,6 +1277,8 @@ export function getBackLabelForView(view?: string | null): string {
       return 'Back to Channel';
     case 'subscriptions':
       return 'Back to Subscriptions';
+    case 'membership_creator':
+      return 'Back to Memberships';
     case 'history':
       return 'Back to History';
     case 'playlists':

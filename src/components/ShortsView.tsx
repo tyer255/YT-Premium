@@ -629,7 +629,7 @@ export function ShortsView({
           {shortQualityNotice && (
             <div
               data-testid="shorts-quality-toast"
-              className="absolute top-16 right-3 z-30 px-3 py-1.5 rounded-lg bg-black/85 text-white text-xs font-medium shadow-lg border border-white/15 pointer-events-none"
+              className="absolute top-16 right-3 z-30 px-3 py-1.5 rounded-xl yt-liquid-glass-dark text-white text-xs font-medium pointer-events-none"
             >
               {shortQualityNotice}
             </div>
@@ -651,7 +651,7 @@ export function ShortsView({
               />
             )}
             {!isPlaying && (
-              <span className="w-14 h-14 rounded-full bg-black/60 text-white flex items-center justify-center shadow-xl backdrop-blur-sm">
+              <span className="w-14 h-14 rounded-full yt-liquid-glass-dark text-white flex items-center justify-center">
                 <Play className="w-7 h-7 fill-white ml-0.5" />
               </span>
             )}
@@ -663,7 +663,7 @@ export function ShortsView({
               type="button"
               onClick={handleTogglePlay}
               aria-label={isPlaying ? 'Pause Short' : 'Play Short'}
-              className="pointer-events-auto w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm"
+              className="pointer-events-auto w-10 h-10 rounded-full yt-liquid-glass-dark hover:bg-black/80 text-white flex items-center justify-center"
             >
               {isPlaying ? <Pause className="w-5 h-5 fill-white" /> : <Play className="w-5 h-5 fill-white" />}
             </button>
@@ -679,7 +679,7 @@ export function ShortsView({
                 onClick={() => setShortQualityMenuOpen((o) => !o)}
                 aria-label="Short video quality"
                 aria-expanded={shortQualityMenuOpen}
-                className="h-10 px-2.5 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center gap-1.5 backdrop-blur-sm text-xs font-semibold"
+                className="h-10 px-2.5 rounded-full yt-liquid-glass-dark hover:bg-black/80 text-white flex items-center gap-1.5 text-xs font-semibold"
               >
                 <span data-testid="shorts-active-quality-badge">{activeQualityOption.label}</span>
                 {activeQualityOption.badge && (
@@ -694,7 +694,7 @@ export function ShortsView({
                 type="button"
                 onClick={handleToggleMute}
                 aria-label={muted ? 'Unmute Short' : 'Mute Short'}
-                className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm"
+                className="w-10 h-10 rounded-full yt-liquid-glass-dark hover:bg-black/80 text-white flex items-center justify-center"
               >
                 {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
               </button>
@@ -702,7 +702,7 @@ export function ShortsView({
               {shortQualityMenuOpen && (
                 <div
                   data-testid="shorts-quality-menu"
-                  className="absolute right-0 top-12 w-52 rounded-xl bg-[#181818]/95 backdrop-blur-md text-white border border-white/15 shadow-2xl p-2 z-50 text-xs"
+                  className="absolute right-0 top-12 w-52 rounded-2xl yt-liquid-glass-dark text-white p-2 z-50 text-xs"
                 >
                   <div className="px-2 pt-1 pb-1.5 flex items-center justify-between border-b border-white/10">
                     <span className="text-[11px] font-semibold text-white/70 uppercase tracking-wider">
@@ -815,7 +815,7 @@ export function ShortsView({
               className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
                 reaction === 'like'
                   ? 'bg-[#0f0f0f] text-white dark:bg-white dark:text-[#0f0f0f]'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                  : 'yt-liquid-glass-pill'
               }`}
             >
               <ThumbsUp className={`w-5 h-5 ${reaction === 'like' ? 'fill-current' : ''}`} />
@@ -831,7 +831,7 @@ export function ShortsView({
               className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
                 reaction === 'dislike'
                   ? 'bg-[#0f0f0f] text-white dark:bg-white dark:text-[#0f0f0f]'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                  : 'yt-liquid-glass-pill'
               }`}
             >
               <ThumbsDown className={`w-5 h-5 ${reaction === 'dislike' ? 'fill-current' : ''}`} />
@@ -844,7 +844,7 @@ export function ShortsView({
               type="button"
               onClick={() => setCommentsOpen((o) => !o)}
               aria-label="Comments"
-              className="w-12 h-12 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] flex items-center justify-center transition-colors"
+              className="w-12 h-12 rounded-full yt-liquid-glass-pill flex items-center justify-center"
             >
               <MessageSquare className="w-5 h-5" />
             </button>
@@ -858,7 +858,7 @@ export function ShortsView({
               type="button"
               onClick={() => onShareShort(currentShort.id)}
               aria-label="Share Short"
-              className="w-12 h-12 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] flex items-center justify-center transition-colors"
+              className="w-12 h-12 rounded-full yt-liquid-glass-pill flex items-center justify-center"
             >
               <Share2 className="w-5 h-5" />
             </button>
@@ -869,7 +869,7 @@ export function ShortsView({
             type="button"
             onClick={onReport}
             aria-label="More options"
-            className="w-12 h-12 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] flex items-center justify-center transition-colors"
+            className="w-12 h-12 rounded-full yt-liquid-glass-pill flex items-center justify-center"
           >
             <MoreVertical className="w-5 h-5" />
           </button>
@@ -877,7 +877,7 @@ export function ShortsView({
 
         {/* Comments Slide Panel */}
         {commentsOpen && (
-          <div className="hidden md:flex flex-col w-80 h-[calc(100vh-96px)] max-h-[820px] rounded-2xl bg-white dark:bg-[#212121] border border-black/10 dark:border-white/10 shadow-xl overflow-hidden">
+          <div className="hidden md:flex flex-col w-80 h-[calc(100vh-96px)] max-h-[820px] rounded-2xl yt-liquid-glass-popover overflow-hidden">
             <div className="px-4 py-3 border-b border-black/10 dark:border-white/10 flex items-center justify-between">
               <h3 className="font-semibold">
                 Comments <span className="text-[#606060] dark:text-[#aaa] text-sm font-normal">({activeComments.length})</span>

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { Innertube, Log } from 'youtubei.js';
 import {
@@ -31,6 +33,8 @@ import type {
   CommentItem,
   LiveChatMessage,
   ShortItem,
+  SubscriptionNotificationPref,
+  UserSubscriptionAccountState,
   Video,
 } from '../src/types/youtube';
 
@@ -1716,129 +1720,251 @@ youtubeRouter.get('/channel/:id/videos', async (req, res) => {
   res.json({ videos: [], hasMoreVideos: false, nextPage: null });
 });
 
-// 9. POST /api/youtube/subscribe (Real YouTube OAuth Subscription Action)
-youtubeRouter.post('/subscribe', async (req, res) => {
+// 9. App-Level Simulated Subscription & Membership Per-Account Store
+const USER_STATE_STORE_PATH = path.resolve(process.cwd(), '.user_subscriptions_store.json');
+const userAccountStateMap = new Map<string, UserSubscriptionAccountState>();
+
+function loadPersistedAccountStore(): void {
+  try {
+    if (fs.existsSync(USER_STATE_STORE_PATH)) {
+      const raw = fs.readFileSync(USER_STATE_STORE_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [accId, state] of Object.entries(parsed)) {
+          if (state && typeof state === 'object') {
+            userAccountStateMap.set(accId, state as UserSubscriptionAccountState);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore read errors in read-only or ephemeral environments
+  }
+}
+
+function flushPersistedAccountStore(): void {
+  try {
+    const serializable: Record<string, UserSubscriptionAccountState> = {};
+    for (const [accId, state] of userAccountStateMap.entries()) {
+      serializable[accId] = state;
+    }
+    fs.writeFileSync(USER_STATE_STORE_PATH, JSON.stringify(serializable, null, 2), 'utf8');
+  } catch {
+    // Ignore write errors in read-only serverless environments
+  }
+}
+
+loadPersistedAccountStore();
+
+function getOrCreateAccountState(rawAccountId?: string): UserSubscriptionAccountState {
+  const accountId = String(rawAccountId || 'local_device').trim().toLowerCase() || 'local_device';
+  const existing = userAccountStateMap.get(accountId);
+  if (existing) {
+    return {
+      accountId,
+      subscribedIds: Array.isArray(existing.subscribedIds) ? Array.from(new Set(existing.subscribedIds)) : [],
+      subscribedChannelsMap: existing.subscribedChannelsMap && typeof existing.subscribedChannelsMap === 'object' ? existing.subscribedChannelsMap : {},
+      notificationPrefs: existing.notificationPrefs && typeof existing.notificationPrefs === 'object' ? existing.notificationPrefs : {},
+      joinedChannelIds: Array.isArray(existing.joinedChannelIds) ? Array.from(new Set(existing.joinedChannelIds)) : [],
+      joinedChannelsMap: existing.joinedChannelsMap && typeof existing.joinedChannelsMap === 'object' ? existing.joinedChannelsMap : {},
+      joinedTierMap: existing.joinedTierMap && typeof existing.joinedTierMap === 'object' ? existing.joinedTierMap : {},
+      viewedVideoIds: Array.isArray(existing.viewedVideoIds) ? Array.from(new Set(existing.viewedVideoIds)) : [],
+      acknowledgedChannelAt: existing.acknowledgedChannelAt && typeof existing.acknowledgedChannelAt === 'object' ? existing.acknowledgedChannelAt : {},
+      updatedAt: existing.updatedAt || Date.now(),
+    };
+  }
+  const initial: UserSubscriptionAccountState = {
+    accountId,
+    subscribedIds: [],
+    subscribedChannelsMap: {},
+    notificationPrefs: {},
+    joinedChannelIds: [],
+    joinedChannelsMap: {},
+    joinedTierMap: {},
+    viewedVideoIds: [],
+    acknowledgedChannelAt: {},
+    updatedAt: Date.now(),
+  };
+  userAccountStateMap.set(accountId, initial);
+  return initial;
+}
+
+// GET /api/youtube/user-state?accountId=...
+youtubeRouter.get('/user-state', (req, res) => {
+  const accountId = String(req.query.accountId || 'local_device').trim().toLowerCase();
+  const state = getOrCreateAccountState(accountId);
+  res.json({ ok: true, state });
+});
+
+// POST /api/youtube/user-state
+youtubeRouter.post('/user-state', (req, res) => {
+  const accountId = String(req.body?.accountId || 'local_device').trim().toLowerCase();
+  const current = getOrCreateAccountState(accountId);
+  const incoming = req.body?.state && typeof req.body.state === 'object' ? req.body.state : req.body;
+
+  const nextState: UserSubscriptionAccountState = {
+    accountId,
+    subscribedIds: Array.isArray(incoming?.subscribedIds)
+      ? Array.from(new Set<string>(incoming.subscribedIds.map(String).filter(Boolean)))
+      : current.subscribedIds,
+    subscribedChannelsMap:
+      incoming?.subscribedChannelsMap && typeof incoming.subscribedChannelsMap === 'object'
+        ? { ...current.subscribedChannelsMap, ...incoming.subscribedChannelsMap }
+        : current.subscribedChannelsMap,
+    notificationPrefs:
+      incoming?.notificationPrefs && typeof incoming.notificationPrefs === 'object'
+        ? { ...current.notificationPrefs, ...incoming.notificationPrefs }
+        : current.notificationPrefs,
+    joinedChannelIds: Array.isArray(incoming?.joinedChannelIds)
+      ? Array.from(new Set<string>(incoming.joinedChannelIds.map(String).filter(Boolean)))
+      : current.joinedChannelIds,
+    joinedChannelsMap:
+      incoming?.joinedChannelsMap && typeof incoming.joinedChannelsMap === 'object'
+        ? { ...current.joinedChannelsMap, ...incoming.joinedChannelsMap }
+        : current.joinedChannelsMap,
+    joinedTierMap:
+      incoming?.joinedTierMap && typeof incoming.joinedTierMap === 'object'
+        ? { ...current.joinedTierMap, ...incoming.joinedTierMap }
+        : current.joinedTierMap,
+    viewedVideoIds: Array.isArray(incoming?.viewedVideoIds)
+      ? Array.from(new Set<string>(incoming.viewedVideoIds.map(String).filter(Boolean))).slice(0, 500)
+      : current.viewedVideoIds,
+    acknowledgedChannelAt:
+      incoming?.acknowledgedChannelAt && typeof incoming.acknowledgedChannelAt === 'object'
+        ? { ...current.acknowledgedChannelAt, ...incoming.acknowledgedChannelAt }
+        : current.acknowledgedChannelAt,
+    updatedAt: Date.now(),
+  };
+
+  userAccountStateMap.set(accountId, nextState);
+  flushPersistedAccountStore();
+  res.json({ ok: true, state: nextState });
+});
+
+// POST /api/youtube/subscribe (Simulated App-Level Subscription — Never Calls YouTube Data API v3 or OAuth)
+youtubeRouter.post('/subscribe', (req, res) => {
+  const accountId = String(req.body?.accountId || 'local_device').trim().toLowerCase();
   const channelId = String(req.body?.channelId || '').trim();
-  const action = req.body?.action === 'unsubscribe' ? 'unsubscribe' : 'subscribe';
-  const authHeader = String(req.headers.authorization || '').trim();
-  const bearerToken = authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7).trim()
-    : String(req.body?.accessToken || '').trim();
+  const action = req.body?.action === 'unsubscribe'
+    ? 'unsubscribe'
+    : req.body?.action === 'notification'
+    ? 'notification'
+    : 'subscribe';
+  const notificationPref: SubscriptionNotificationPref =
+    req.body?.notificationPref === 'all' || req.body?.notificationPref === 'none' || req.body?.notificationPref === 'personalized'
+      ? req.body.notificationPref
+      : 'personalized';
+  const channelSnapshot = req.body?.channel && typeof req.body.channel === 'object' ? (req.body.channel as Channel) : undefined;
 
   if (!channelId) {
     res.status(400).json({ ok: false, error: 'Missing channelId' });
     return;
   }
 
-  // Path A: OAuth 2.0 Bearer Token provided -> Call official YouTube Data API v3 subscriptions endpoint
-  if (bearerToken) {
-    try {
-      if (action === 'subscribe') {
-        const ytRes = await withTimeout(
-          fetch('https://www.googleapis.com/youtube/v3/subscriptions?part=snippet', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${bearerToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              snippet: {
-                resourceId: {
-                  kind: 'youtube#channel',
-                  channelId,
-                },
-              },
-            }),
-          }),
-          4500,
-          'oauth:subscribe'
-        );
+  const current = getOrCreateAccountState(accountId);
+  let subscribedIds = [...current.subscribedIds];
+  const subscribedChannelsMap = { ...current.subscribedChannelsMap };
+  const notificationPrefs = { ...current.notificationPrefs };
 
-        if (ytRes.ok || ytRes.status === 409) {
-          res.json({ ok: true, subscribed: true });
-          return;
+  if (channelSnapshot && channelSnapshot.id === channelId) {
+    const existingCh = subscribedChannelsMap[channelId];
+    subscribedChannelsMap[channelId] = existingCh
+      ? {
+          ...existingCh,
+          ...channelSnapshot,
+          subscribers: channelSnapshot.subscribers > 0 ? channelSnapshot.subscribers : existingCh.subscribers,
         }
-        const errBody = await ytRes.json().catch(() => ({}));
-        res.status(ytRes.status === 401 || ytRes.status === 403 ? 401 : 400).json({
-          ok: false,
-          requiresAuth: ytRes.status === 401 || ytRes.status === 403,
-          error:
-            errBody?.error?.message ||
-            'YouTube OAuth token was rejected or lacks youtube.force-ssl permission.',
-        });
-        return;
-      } else {
-        // Lookup existing subscription resource ID for this channel
-        const lookupRes = await withTimeout(
-          fetch(
-            `https://www.googleapis.com/youtube/v3/subscriptions?part=id&mine=true&forChannelId=${encodeURIComponent(
-              channelId
-            )}`,
-            {
-              headers: { Authorization: `Bearer ${bearerToken}` },
-            }
-          ),
-          4000,
-          'oauth:lookupSub'
-        );
-
-        if (!lookupRes.ok) {
-          res.status(401).json({
-            ok: false,
-            requiresAuth: true,
-            error: 'Unable to verify existing YouTube subscription with provided OAuth token.',
-          });
-          return;
-        }
-
-        const lookupData = await lookupRes.json();
-        const subItemId = lookupData?.items?.[0]?.id;
-        if (subItemId) {
-          await withTimeout(
-            fetch(
-              `https://www.googleapis.com/youtube/v3/subscriptions?id=${encodeURIComponent(subItemId)}`,
-              {
-                method: 'DELETE',
-                headers: { Authorization: `Bearer ${bearerToken}` },
-              }
-            ),
-            4000,
-            'oauth:deleteSub'
-          );
-        }
-        res.json({ ok: true, subscribed: false });
-        return;
-      }
-    } catch (err: any) {
-      res.status(500).json({
-        ok: false,
-        error: err?.message || 'Failed to communicate with YouTube Subscriptions API',
-      });
-      return;
-    }
+      : channelSnapshot;
   }
 
-  // Path B: Check if Innertube backend session is authenticated
-  try {
-    const yt = await getInnertube();
-    if (yt.session?.logged_in) {
-      if (action === 'subscribe') {
-        await yt.interact.subscribe(channelId);
-        res.json({ ok: true, subscribed: true });
-      } else {
-        await yt.interact.unsubscribe(channelId);
-        res.json({ ok: true, subscribed: false });
-      }
-      return;
+  if (action === 'unsubscribe') {
+    subscribedIds = subscribedIds.filter((id) => id !== channelId);
+  } else if (action === 'subscribe') {
+    if (!subscribedIds.includes(channelId)) {
+      subscribedIds.unshift(channelId);
     }
-  } catch {
-    // Session not logged in
+    if (!notificationPrefs[channelId]) {
+      notificationPrefs[channelId] = notificationPref;
+    }
+  } else if (action === 'notification') {
+    notificationPrefs[channelId] = notificationPref;
   }
 
-  // No authorized YouTube account session or OAuth token available — never fake success
+  const nextState: UserSubscriptionAccountState = {
+    ...current,
+    subscribedIds: Array.from(new Set(subscribedIds)),
+    subscribedChannelsMap,
+    notificationPrefs,
+    updatedAt: Date.now(),
+  };
+
+  userAccountStateMap.set(accountId, nextState);
+  flushPersistedAccountStore();
+
   res.json({
-    ok: false,
-    requiresAuth: true,
-    error: 'Sign in with an authorized YouTube account (OAuth 2.0) to subscribe to this channel.',
+    ok: true,
+    subscribed: nextState.subscribedIds.includes(channelId),
+    notificationPref: nextState.notificationPrefs[channelId] || 'personalized',
+    state: nextState,
   });
 });
+
+// POST /api/youtube/membership (Simulated App-Level Membership — 100% Independent of Subscribe)
+youtubeRouter.post('/membership', (req, res) => {
+  const accountId = String(req.body?.accountId || 'local_device').trim().toLowerCase();
+  const channelId = String(req.body?.channelId || '').trim();
+  const action = req.body?.action === 'leave' ? 'leave' : 'join';
+  const tier = String(req.body?.tier || 'Core Insider').trim() || 'Core Insider';
+  const channelSnapshot = req.body?.channel && typeof req.body.channel === 'object' ? (req.body.channel as Channel) : undefined;
+
+  if (!channelId) {
+    res.status(400).json({ ok: false, error: 'Missing channelId' });
+    return;
+  }
+
+  const current = getOrCreateAccountState(accountId);
+  let joinedChannelIds = [...current.joinedChannelIds];
+  const joinedChannelsMap = { ...current.joinedChannelsMap };
+  const joinedTierMap = { ...current.joinedTierMap };
+
+  if (channelSnapshot && channelSnapshot.id === channelId) {
+    const existingCh = joinedChannelsMap[channelId];
+    joinedChannelsMap[channelId] = existingCh
+      ? {
+          ...existingCh,
+          ...channelSnapshot,
+          subscribers: channelSnapshot.subscribers > 0 ? channelSnapshot.subscribers : existingCh.subscribers,
+          hasMembership: true,
+        }
+      : { ...channelSnapshot, hasMembership: true };
+  }
+
+  if (action === 'leave') {
+    joinedChannelIds = joinedChannelIds.filter((id) => id !== channelId);
+    delete joinedTierMap[channelId];
+  } else {
+    if (!joinedChannelIds.includes(channelId)) {
+      joinedChannelIds.unshift(channelId);
+    }
+    joinedTierMap[channelId] = tier;
+  }
+
+  const nextState: UserSubscriptionAccountState = {
+    ...current,
+    joinedChannelIds: Array.from(new Set(joinedChannelIds)),
+    joinedChannelsMap,
+    joinedTierMap,
+    updatedAt: Date.now(),
+  };
+
+  userAccountStateMap.set(accountId, nextState);
+  flushPersistedAccountStore();
+
+  res.json({
+    ok: true,
+    isMember: nextState.joinedChannelIds.includes(channelId),
+    tier: nextState.joinedTierMap[channelId] || null,
+    state: nextState,
+  });
+});
+

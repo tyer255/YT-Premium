@@ -33,12 +33,12 @@ export function ShareModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 yt-liquid-glass-backdrop">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Share"
-        className="w-full max-w-md bg-white dark:bg-[#212121] rounded-2xl p-6 shadow-2xl border border-black/10 dark:border-white/10"
+        className="w-full max-w-md yt-liquid-glass-modal rounded-2xl p-6"
       >
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">Share</h2>
@@ -93,7 +93,10 @@ export function MembershipModal({
   channel,
   memberVideos = [],
   isMember,
+  activeTier = 'Member',
   onJoinChannel,
+  onLeaveChannel,
+  onOpenMembershipPage,
   onPlayVideo,
   onClose,
 }: {
@@ -101,34 +104,91 @@ export function MembershipModal({
   channel: Channel | null;
   memberVideos?: Video[];
   isMember: boolean;
+  activeTier?: string;
   onJoinChannel: (channelId: string, tierName: string) => void;
+  onLeaveChannel?: (channelId: string) => void;
+  onOpenMembershipPage?: (channelId: string) => void;
   onPlayVideo?: (videoId: string) => void;
   onClose: () => void;
 }) {
+  const [selectedTier, setSelectedTier] = useState<'Supporter' | 'Member' | 'VIP Insider'>('Member');
+  const [justJoinedAnim, setJustJoinedAnim] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setJustJoinedAnim(false);
+      setConfirmLeave(false);
+    }
+  }, [open, channel?.id]);
+
   if (!open || !channel) return null;
 
+  const tiers = [
+    {
+      name: 'Supporter' as const,
+      badge: 'Loyalty badges & custom emoji',
+      perks: ['Loyalty badges next to your name in comments', 'Custom channel emoji in live chat'],
+    },
+    {
+      name: 'Member' as const,
+      badge: 'Full Members-only video access',
+      perks: [
+        'All Supporter perks included',
+        'Full access to exclusive members-only videos & uncut episodes',
+        'Members-only live streams & behind-the-scenes posts',
+      ],
+    },
+    {
+      name: 'VIP Insider' as const,
+      badge: 'Early access & director cuts',
+      perks: [
+        'All Channel Member perks included',
+        'Priority member recognition on dedicated Membership page',
+        '4K / 8K master archive & production breakdowns',
+      ],
+    },
+  ];
+
+  const handleJoinClick = () => {
+    setJustJoinedAnim(true);
+    setConfirmLeave(false);
+    onJoinChannel(channel.id, selectedTier);
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 yt-liquid-glass-backdrop">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`Join ${channel.name}`}
-        className="w-full max-w-[560px] bg-white dark:bg-[#212121] rounded-xl overflow-hidden shadow-2xl border border-black/10 dark:border-white/10"
+        className="w-full max-w-[560px] yt-liquid-glass-modal rounded-2xl overflow-hidden"
       >
         {/* Authentic YouTube Modal Top Header */}
         <div className="px-6 py-4 border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <ChannelAvatar channel={channel} size="md" />
             <div className="min-w-0">
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 <span className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
                   {channel.name}
                 </span>
                 {channel.verified && (
                   <VerifiedBadgeIcon className="w-3.5 h-3.5 text-[#606060] dark:text-[#aaa] shrink-0" />
                 )}
+                {isMember && (
+                  <span
+                    data-testid="modal-member-status-pill"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#107516]/12 dark:bg-[#2ba640]/18 text-[#107516] dark:text-[#2ba640] text-[11px] font-semibold"
+                  >
+                    <YouTubeMemberStarIcon className="w-3 h-3 shrink-0" />
+                    <span>Joined · {activeTier || 'Member'}</span>
+                  </span>
+                )}
               </div>
-              <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">Membership</p>
+              <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                {isMember ? 'Active channel membership' : 'Channel Membership'}
+              </p>
             </div>
           </div>
           <button
@@ -143,56 +203,167 @@ export function MembershipModal({
 
         {/* Scrollable YouTube Membership Body */}
         <div className="px-6 py-5 space-y-5 max-h-[75vh] overflow-y-auto">
+          {justJoinedAnim && isMember && (
+            <div
+              data-testid="membership-joined-celebration"
+              className="p-4 rounded-2xl bg-gradient-to-r from-[#107516]/15 via-[#2ba640]/12 to-[#065fd4]/15 border border-[#2ba640]/35 flex items-center justify-between gap-3 animate-pulse"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-[#107516] dark:bg-[#2ba640] text-white flex items-center justify-center shrink-0">
+                  <YouTubeMemberStarIcon className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                    Welcome to {channel.name} Memberships!
+                  </p>
+                  <p className="text-xs text-[#606060] dark:text-[#aaa]">
+                    Added to your Subscriptions → Memberships hub.
+                  </p>
+                </div>
+              </div>
+              {onOpenMembershipPage && (
+                <button
+                  type="button"
+                  data-testid="open-membership-creator-page-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenMembershipPage(channel.id);
+                  }}
+                  className="h-8 px-3.5 rounded-full bg-[#107516] hover:bg-[#0d6212] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  Open Hub
+                </button>
+              )}
+            </div>
+          )}
+
           <div>
             <h2 className="text-[22px] font-bold leading-7 text-[#0f0f0f] dark:text-[#f1f1f1]">
-              Join this channel
+              {isMember ? `You're a member of ${channel.name}` : 'Join this channel'}
             </h2>
             <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
               Get access to exclusive members-only videos, loyalty badges, and custom emoji.
             </p>
 
-            {/* Primary YouTube Join Bar */}
-            <div className="mt-4 p-4 rounded-xl bg-[#f2f2f2] dark:bg-[#272727] flex items-center justify-between gap-4">
+            {/* Tier Selector Tabs */}
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {tiers.map((t) => {
+                const active = selectedTier === t.name;
+                return (
+                  <button
+                    key={t.name}
+                    type="button"
+                    onClick={() => setSelectedTier(t.name)}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      active
+                        ? 'border-[#065fd4] dark:border-[#3ea6ff] bg-[#065fd4]/[0.06] dark:bg-[#3ea6ff]/[0.1]'
+                        : 'border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">{t.name}</p>
+                    <p className="text-[11px] text-[#606060] dark:text-[#aaa] mt-0.5 line-clamp-1">
+                      {t.badge}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Primary YouTube Join / Joined Bar */}
+            <div className="mt-4 p-4 rounded-xl bg-[#f2f2f2] dark:bg-[#272727] flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                  Channel Member
+                <p className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-1.5">
+                  <YouTubeMemberStarIcon className="w-4 h-4 text-[#107516] dark:text-[#2ba640]" />
+                  <span>{isMember ? `Joined (${activeTier || selectedTier})` : `${selectedTier} Membership`}</span>
                 </p>
                 <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
                   Full access to all members-only videos & perks
                 </p>
               </div>
-              <button
-                type="button"
-                data-testid="confirm-join-membership"
-                onClick={() => {
-                  onJoinChannel(channel.id, 'Member');
-                  onClose();
-                }}
-                className="h-9 px-5 rounded-full bg-[#065fd4] hover:bg-[#0553ba] text-white text-sm font-medium whitespace-nowrap shrink-0"
-              >
-                {isMember ? 'Joined' : 'Join'}
-              </button>
+              <div className="flex items-center gap-2">
+                {isMember && onOpenMembershipPage && (
+                  <button
+                    type="button"
+                    data-testid="modal-view-member-videos-page"
+                    onClick={() => {
+                      onClose();
+                      onOpenMembershipPage(channel.id);
+                    }}
+                    className="h-9 px-4 rounded-full yt-liquid-glass-pill text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] whitespace-nowrap"
+                  >
+                    Member Videos Page
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="confirm-join-membership"
+                  onClick={handleJoinClick}
+                  className={`h-9 px-5 rounded-full text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
+                    isMember
+                      ? 'bg-[#107516] hover:bg-[#0d6212] text-white'
+                      : 'bg-[#065fd4] hover:bg-[#0553ba] text-white'
+                  }`}
+                >
+                  {isMember ? 'Joined' : 'Join'}
+                </button>
+              </div>
             </div>
+
+            {/* Leave Membership Option (Independent from Subscribe) */}
+            {isMember && onLeaveChannel && (
+              <div className="mt-3 flex items-center justify-between px-3 py-2.5 rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02]">
+                <span className="text-xs text-[#606060] dark:text-[#aaa]">
+                  Leaving membership removes {channel.name} from Memberships without affecting your subscription.
+                </span>
+                {!confirmLeave ? (
+                  <button
+                    type="button"
+                    data-testid="leave-membership-btn"
+                    onClick={() => setConfirmLeave(true)}
+                    className="ml-3 px-3 py-1.5 rounded-full text-xs font-semibold text-[#cc0000] dark:text-[#ff6b6b] hover:bg-[#cc0000]/10 whitespace-nowrap shrink-0"
+                  >
+                    Leave membership
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5 ml-3 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmLeave(false)}
+                      className="px-2.5 py-1 rounded-full text-xs font-medium hover:bg-black/10 dark:hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="confirm-leave-membership-btn"
+                      onClick={() => {
+                        onLeaveChannel(channel.id);
+                        setConfirmLeave(false);
+                        setJustJoinedAnim(false);
+                        onClose();
+                      }}
+                      className="px-3 py-1 rounded-full bg-[#cc0000] text-white text-xs font-semibold hover:bg-[#a80000]"
+                    >
+                      Confirm leave
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Perks List */}
           <div className="pt-4 border-t border-black/10 dark:border-white/10 space-y-2.5">
             <h3 className="text-xs font-semibold text-[#606060] dark:text-[#aaaaaa] uppercase tracking-wider">
-              Included perks
+              Included perks ({selectedTier})
             </h3>
             <ul className="space-y-2 text-sm text-[#0f0f0f] dark:text-[#f1f1f1]">
-              <li className="flex items-start gap-2.5">
-                <Check className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0 mt-0.5" />
-                <span>Loyalty badges next to your name in comments and live chat</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Check className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0 mt-0.5" />
-                <span>Custom emoji in comments and live chat</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Check className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0 mt-0.5" />
-                <span>Members-only videos and live streams</span>
-              </li>
+              {(tiers.find((t) => t.name === selectedTier)?.perks || tiers[1].perks).map((perk) => (
+                <li key={perk} className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-[#107516] dark:text-[#2ba640] shrink-0 mt-0.5" />
+                  <span>{perk}</span>
+                </li>
+              ))}
             </ul>
           </div>
 
@@ -218,7 +389,9 @@ export function MembershipModal({
                     data-testid="membership-modal-video-item"
                     onClick={() => {
                       if (onPlayVideo) {
-                        onJoinChannel(channel.id, 'Member');
+                        if (!isMember) {
+                          onJoinChannel(channel.id, selectedTier);
+                        }
                         onPlayVideo(v.id);
                       }
                       onClose();
@@ -295,12 +468,12 @@ export function SavePlaylistModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 yt-liquid-glass-backdrop">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Save video to playlist"
-        className="w-full max-w-xs bg-white dark:bg-[#212121] rounded-2xl p-5 shadow-2xl border border-black/10 dark:border-white/10"
+        className="w-full max-w-xs yt-liquid-glass-modal rounded-2xl p-5"
       >
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-base font-semibold">Save video to...</h2>
@@ -434,12 +607,12 @@ export function UploadVideoModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 yt-liquid-glass-backdrop">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Upload video"
-        className="w-full max-w-lg bg-white dark:bg-[#212121] rounded-2xl p-6 shadow-2xl border border-black/10 dark:border-white/10"
+        className="w-full max-w-lg yt-liquid-glass-modal rounded-2xl p-6"
       >
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">Upload video</h2>
@@ -600,12 +773,12 @@ export function VoiceSearchModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 yt-liquid-glass-backdrop">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Voice search"
-        className="w-full max-w-md bg-white dark:bg-[#212121] rounded-2xl p-6 shadow-2xl border border-black/10 dark:border-white/10 text-center"
+        className="w-full max-w-md yt-liquid-glass-modal rounded-2xl p-6 text-center"
       >
         <div className="flex justify-end">
           <button
@@ -661,12 +834,12 @@ export function FeedbackModal({ open, onClose }: { open: boolean; onClose: () =>
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 yt-liquid-glass-backdrop">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Send feedback"
-        className="w-full max-w-md bg-white dark:bg-[#212121] rounded-2xl p-6 shadow-2xl border border-black/10 dark:border-white/10"
+        className="w-full max-w-md yt-liquid-glass-modal rounded-2xl p-6"
       >
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">Send feedback</h2>
@@ -711,123 +884,6 @@ export function FeedbackModal({ open, onClose }: { open: boolean; onClose: () =>
             </div>
           </form>
         )}
-      </div>
-    </div>
-  );
-}
-
-export function YouTubeAuthModal({
-  open,
-  channel,
-  errorMessage,
-  isSubmitting = false,
-  onSubmitToken,
-  onClose,
-}: {
-  open: boolean;
-  channel: Channel | null;
-  errorMessage?: string | null;
-  isSubmitting?: boolean;
-  onSubmitToken: (accessToken: string) => void;
-  onClose: () => void;
-}) {
-  const [token, setToken] = useState('');
-
-  if (!open || !channel) return null;
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!token.trim()) return;
-    onSubmitToken(token.trim());
-  };
-
-  return (
-    <div
-      data-testid="youtube-auth-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Authorize YouTube account to subscribe"
-        className="w-full max-w-md bg-white dark:bg-[#212121] rounded-2xl p-6 shadow-2xl border border-black/10 dark:border-white/10"
-      >
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold">Want to subscribe to this channel?</h2>
-          <button
-            type="button"
-            data-testid="close-youtube-auth-modal"
-            onClick={onClose}
-            aria-label="Close authorization dialog"
-            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="flex items-center gap-3 p-3 rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-black/10 dark:border-white/10 mb-4">
-          <ChannelAvatar channel={channel} size="lg" />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <p className="font-bold text-sm truncate">{channel.name}</p>
-              {channel.verified && <VerifiedBadgeIcon className="w-4 h-4 text-[#606060] dark:text-[#aaa] shrink-0" />}
-            </div>
-            <p className="text-xs text-[#606060] dark:text-[#aaa] truncate">{channel.handle}</p>
-          </div>
-        </div>
-
-        <p className="text-sm text-[#606060] dark:text-[#aaa] leading-relaxed mb-4">
-          Subscribing requires an authorized YouTube account with{' '}
-          <code className="text-xs px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">
-            youtube.force-ssl
-          </code>{' '}
-          permission. To prevent fake subscription states, your subscription is only marked active once YouTube confirms it.
-        </p>
-
-        {errorMessage && (
-          <div
-            role="alert"
-            className="mb-4 p-3 rounded-lg bg-[#cc0000]/10 border border-[#cc0000]/25 text-xs text-[#cc0000] dark:text-[#ff6b6b]"
-          >
-            {errorMessage}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <div>
-            <label
-              htmlFor="yt-oauth-token-input"
-              className="block text-xs font-medium text-[#606060] dark:text-[#aaa] mb-1"
-            >
-              Google OAuth 2.0 Access Token (YouTube Data API v3)
-            </label>
-            <input
-              id="yt-oauth-token-input"
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="ya29.a0..."
-              className="w-full h-10 px-3 rounded-lg border border-black/20 dark:border-white/20 bg-transparent text-sm outline-none focus:border-[#065fd4]"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-9 px-4 rounded-full text-sm font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-            >
-              Not now
-            </button>
-            <button
-              type="submit"
-              disabled={!token.trim() || isSubmitting}
-              className="h-9 px-5 rounded-full bg-[#065fd4] hover:bg-[#0553ba] text-white text-sm font-semibold disabled:opacity-40"
-            >
-              {isSubmitting ? 'Subscribing...' : 'Authorize & Subscribe'}
-            </button>
-          </div>
-        </form>
       </div>
     </div>
   );

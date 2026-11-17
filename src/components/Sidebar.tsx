@@ -29,6 +29,7 @@ interface SidebarProps {
   onOpenChannel: (channelId: string) => void;
   onOpenFeedback: () => void;
   subscribedChannels: Channel[];
+  unseenChannelIds?: string[];
 }
 
 export function Sidebar({
@@ -41,8 +42,10 @@ export function Sidebar({
   onOpenChannel,
   onOpenFeedback,
   subscribedChannels,
+  unseenChannelIds = [],
 }: SidebarProps) {
   const [showAllSubs, setShowAllSubs] = useState(false);
+  const unseenSet = new Set(unseenChannelIds);
 
   const visibleSubs = showAllSubs ? subscribedChannels : subscribedChannels.slice(0, 5);
 
@@ -170,20 +173,33 @@ export function Sidebar({
           </p>
         ) : (
           <>
-            {visibleSubs.map((ch) => (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => {
-                  onOpenChannel(ch.id);
-                  onCloseMobile();
-                }}
-                className="w-full h-10 px-3 rounded-[10px] flex items-center gap-6 text-sm text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors text-left"
-              >
-                <ChannelAvatar channel={ch} size="xs" />
-                <span className="truncate">{ch.name}</span>
-              </button>
-            ))}
+            {visibleSubs.map((ch) => {
+              const hasNew = unseenSet.has(ch.id);
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  data-testid={`sidebar-sub-item-${ch.id}`}
+                  onClick={() => {
+                    onOpenChannel(ch.id);
+                    onCloseMobile();
+                  }}
+                  className="w-full h-10 px-3 rounded-[10px] flex items-center justify-between gap-3 text-sm text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors text-left"
+                >
+                  <span className="flex items-center gap-4 min-w-0 flex-1">
+                    <ChannelAvatar channel={ch} size="xs" />
+                    <span className="truncate">{ch.name}</span>
+                  </span>
+                  {hasNew && (
+                    <span
+                      data-testid="sidebar-new-video-blue-dot"
+                      title="New uploads available"
+                      className="w-1.5 h-1.5 rounded-full bg-[#065fd4] dark:bg-[#3ea6ff] shrink-0"
+                    />
+                  )}
+                </button>
+              );
+            })}
             {subscribedChannels.length > 5 && (
               <button
                 type="button"

@@ -26,6 +26,7 @@ import {
 import { VideoPlayer } from './VideoPlayer';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoCard } from './VideoCard';
+import { SubscribeButton } from './SubscribeButton';
 import { VerifiedBadgeIcon, YouTubeMemberStarIcon } from './YouTubeIcons';
 import {
   formatCompactCount,
@@ -35,7 +36,14 @@ import {
   parseTimestampToSeconds,
   sortComments,
 } from '../utils/youtubeLogic';
-import type { Channel, CommentItem, LiveChatMessage, ReactionType, Video } from '../types/youtube';
+import type {
+  Channel,
+  CommentItem,
+  LiveChatMessage,
+  ReactionType,
+  SubscriptionNotificationPref,
+  Video,
+} from '../types/youtube';
 
 interface WatchViewProps {
   video: Video;
@@ -45,7 +53,9 @@ interface WatchViewProps {
   initialLiveChat?: LiveChatMessage[];
   channels: Channel[];
   isSubscribed: boolean;
+  notificationPref?: SubscriptionNotificationPref;
   onToggleSubscribe: (channelId: string) => void;
+  onChangeNotificationPref?: (channelId: string, pref: SubscriptionNotificationPref) => void;
   isMember: boolean;
   onOpenMembership: (channelId: string) => void;
   reaction: ReactionType;
@@ -82,7 +92,9 @@ export function WatchView({
   initialLiveChat = [],
   channels,
   isSubscribed,
+  notificationPref = 'personalized',
   onToggleSubscribe,
+  onChangeNotificationPref,
   isMember,
   onOpenMembership,
   reaction,
@@ -313,7 +325,7 @@ export function WatchView({
       <div
         className={
           isMinimized
-            ? 'flex items-center gap-3 p-1.5 sm:p-2 relative bg-white dark:bg-[#282828] rounded-xl'
+            ? 'flex items-center gap-3 p-1.5 sm:p-2 relative rounded-xl'
             : 'w-full'
         }
       >
@@ -463,44 +475,45 @@ export function WatchView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Join Channel Membership Button — strictly shown ONLY when channel genuinely has membership enabled */}
-            {Boolean(channel.hasMembership || video.isMembersOnly) && (
+            {/* Join Channel Membership Button — Shown ONLY for creators who actually have YouTube Memberships enabled */}
+            {(Boolean(channel.hasMembership || video.isMembersOnly) || isMember) && (
               <button
                 type="button"
                 data-testid="watch-join-button"
                 onClick={() => onOpenMembership(channel.id)}
-                className="h-9 px-4 rounded-full text-sm font-medium bg-[#f2f2f2] hover:bg-[#e5e5e5] dark:bg-[#272727] dark:hover:bg-[#3f3f3f] text-[#0f0f0f] dark:text-[#f1f1f1] transition-colors whitespace-nowrap shrink-0"
+                className={`h-9 px-4 rounded-full text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all ${
+                  isMember
+                    ? 'bg-[#107516]/12 dark:bg-[#2ba640]/18 text-[#107516] dark:text-[#2ba640] border border-[#107516]/30 dark:border-[#2ba640]/35 font-semibold'
+                    : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
+                }`}
               >
-                {isMember ? 'Perks' : 'Join'}
+                {isMember && <YouTubeMemberStarIcon className="w-3.5 h-3.5 shrink-0" />}
+                <span>{isMember ? 'Joined' : 'Join'}</span>
               </button>
             )}
 
-            {/* Subscribe Button */}
-            <button
-              type="button"
-              data-testid="watch-subscribe-button"
-              onClick={() => onToggleSubscribe(channel.id)}
-              className={`h-9 px-4 rounded-full text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
-                isSubscribed
-                  ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-                  : 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] hover:bg-[#272727] dark:hover:bg-[#d9d9d9]'
-              }`}
-            >
-              {isSubscribed && <BellRing className="w-4 h-4" />}
-              <span>{isSubscribed ? 'Subscribed' : 'Subscribe'}</span>
-            </button>
+            {/* Simulated Subscribe Button with Notification Bell & Unsubscribe Menu */}
+            <SubscribeButton
+              channelId={channel.id}
+              channelName={channel.name}
+              isSubscribed={isSubscribed}
+              notificationPref={notificationPref}
+              onToggleSubscribe={onToggleSubscribe}
+              onChangeNotificationPref={onChangeNotificationPref}
+              testId="watch-subscribe-button"
+            />
           </div>
         </div>
 
         {/* Action Pills: Like/Dislike, Comments, Share, Save, More (NO Download!) */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-          <div className="h-9 rounded-full bg-[#f2f2f2] dark:bg-[#272727] flex items-center overflow-hidden shrink-0">
+          <div className="h-9 rounded-full yt-liquid-glass-pill flex items-center overflow-hidden shrink-0">
             <button
               type="button"
               onClick={() => onReact(video.id, 'like')}
               aria-label={`Like video, ${formatCompactCount(effectiveLikes)} likes`}
               aria-pressed={reaction === 'like'}
-              className={`h-full pl-4 pr-3 flex items-center gap-2 text-sm font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors tabular-nums ${
+              className={`h-full pl-4 pr-3 flex items-center gap-2 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10 transition-colors tabular-nums ${
                 reaction === 'like' ? 'text-[#065fd4] dark:text-[#3ea6ff]' : ''
               }`}
             >
@@ -513,7 +526,7 @@ export function WatchView({
               onClick={() => onReact(video.id, 'dislike')}
               aria-label="Dislike video"
               aria-pressed={reaction === 'dislike'}
-              className={`h-full pl-3 pr-4 flex items-center hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors ${
+              className={`h-full pl-3 pr-4 flex items-center hover:bg-black/5 dark:hover:bg-white/10 transition-colors ${
                 reaction === 'dislike' ? 'text-[#065fd4] dark:text-[#3ea6ff]' : ''
               }`}
             >
@@ -531,7 +544,7 @@ export function WatchView({
             className={`h-9 px-4 rounded-full flex items-center gap-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
               commentsOpen
                 ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
             }`}
           >
             <MessageSquare className="w-4 h-4" />
@@ -542,7 +555,7 @@ export function WatchView({
           <button
             type="button"
             onClick={() => onShare(video.id, Math.floor(currentTime))}
-            className="h-9 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] flex items-center gap-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0"
+            className="h-9 px-4 rounded-full yt-liquid-glass-pill flex items-center gap-2 text-sm font-medium whitespace-nowrap shrink-0"
           >
             <Share2 className="w-4 h-4" />
             <span>Share</span>
@@ -551,7 +564,7 @@ export function WatchView({
           <button
             type="button"
             onClick={() => onOpenSavePlaylist(video.id)}
-            className="h-9 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] flex items-center gap-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0"
+            className="h-9 px-4 rounded-full yt-liquid-glass-pill flex items-center gap-2 text-sm font-medium whitespace-nowrap shrink-0"
           >
             <Bookmark className={`w-4 h-4 ${isInWatchLater ? 'fill-current' : ''}`} />
             <span>{isInWatchLater ? 'Saved' : 'Save'}</span>
@@ -562,20 +575,20 @@ export function WatchView({
               type="button"
               onClick={() => setMoreOpen((m) => !m)}
               aria-label="More video actions"
-              className="w-9 h-9 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] flex items-center justify-center transition-colors"
+              className="w-9 h-9 rounded-full yt-liquid-glass-pill flex items-center justify-center"
             >
               <MoreHorizontal className="w-5 h-5" />
             </button>
 
             {moreOpen && (
-              <div className="absolute right-0 top-11 w-48 bg-white dark:bg-[#282828] rounded-xl shadow-xl border border-black/10 dark:border-white/10 py-1.5 z-30 text-sm">
+              <div className="absolute right-0 top-11 w-48 yt-liquid-glass-popover rounded-2xl py-1.5 z-30 text-sm">
                 <button
                   type="button"
                   onClick={() => {
                     setMoreOpen(false);
                     onToggleWatchLater(video.id);
                   }}
-                  className="w-full px-4 py-2 text-left hover:bg-[#f2f2f2] dark:hover:bg-[#3e3e3e]"
+                  className="w-full px-4 py-2 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   {isInWatchLater ? 'Remove from Watch later' : 'Save to Watch later'}
                 </button>
@@ -585,7 +598,7 @@ export function WatchView({
                     setMoreOpen(false);
                     onReport();
                   }}
-                  className="w-full px-4 py-2 flex items-center gap-2 text-left hover:bg-[#f2f2f2] dark:hover:bg-[#3e3e3e]"
+                  className="w-full px-4 py-2 flex items-center gap-2 text-left hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Flag className="w-4 h-4" />
                   <span>Report</span>
@@ -599,8 +612,8 @@ export function WatchView({
       {/* Expandable Description Card */}
       <div
         onClick={() => !descExpanded && setDescExpanded(true)}
-        className={`mt-3 rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3.5 text-sm leading-relaxed transition-colors ${
-          !descExpanded ? 'cursor-pointer hover:bg-[#e5e5e5] dark:hover:bg-[#333333]' : ''
+        className={`mt-3 rounded-2xl yt-liquid-glass-card p-3.5 text-sm leading-relaxed transition-colors ${
+          !descExpanded ? 'cursor-pointer hover:border-black/15 dark:hover:border-white/20' : ''
         }`}
       >
         <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] flex flex-wrap items-center gap-2 tabular-nums">
@@ -640,7 +653,7 @@ export function WatchView({
       <section
         aria-label="Comments"
         data-testid="watch-comments-section"
-        className="mt-4 rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-4"
+        className="mt-4 rounded-2xl yt-liquid-glass-card p-4"
       >
         <div className="flex items-center justify-between gap-4 mb-5">
           <div className="flex items-center gap-5">
@@ -657,15 +670,15 @@ export function WatchView({
                 <span>Sort by</span>
               </button>
               {sortMenuOpen && (
-                <div className="absolute left-0 top-9 w-40 bg-white dark:bg-[#282828] rounded-xl shadow-xl border border-black/10 dark:border-white/10 py-1.5 z-20 text-sm">
+                <div className="absolute left-0 top-9 w-40 yt-liquid-glass-popover rounded-2xl py-1.5 z-20 text-sm">
                   <button
                     type="button"
                     onClick={() => {
                       setSortBy('top');
                       setSortMenuOpen(false);
                     }}
-                    className={`w-full px-4 py-2 text-left hover:bg-[#f2f2f2] dark:hover:bg-[#3e3e3e] ${
-                      sortBy === 'top' ? 'bg-[#f2f2f2] dark:bg-[#383838] font-semibold' : ''
+                    className={`w-full px-4 py-2 text-left hover:bg-black/5 dark:hover:bg-white/10 ${
+                      sortBy === 'top' ? 'bg-black/5 dark:bg-white/10 font-semibold' : ''
                     }`}
                   >
                     Top comments
@@ -676,8 +689,8 @@ export function WatchView({
                       setSortBy('newest');
                       setSortMenuOpen(false);
                     }}
-                    className={`w-full px-4 py-2 text-left hover:bg-[#f2f2f2] dark:hover:bg-[#3e3e3e] ${
-                      sortBy === 'newest' ? 'bg-[#f2f2f2] dark:bg-[#383838] font-semibold' : ''
+                    className={`w-full px-4 py-2 text-left hover:bg-black/5 dark:hover:bg-white/10 ${
+                      sortBy === 'newest' ? 'bg-black/5 dark:bg-white/10 font-semibold' : ''
                     }`}
                   >
                     Newest first
@@ -901,7 +914,7 @@ export function WatchView({
       {video.isLive && (
         <div
           data-testid="live-chat-panel"
-          className="rounded-xl border border-black/15 dark:border-white/15 bg-white dark:bg-[#181818] overflow-hidden"
+          className="rounded-2xl yt-liquid-glass-card overflow-hidden"
         >
           <div className="px-4 py-2.5 border-b border-black/10 dark:border-white/10 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -977,7 +990,7 @@ export function WatchView({
 
               <form
                 onSubmit={handleSendLiveChat}
-                className="p-2.5 border-t border-black/10 dark:border-white/10 flex items-center gap-2 bg-[#f8f8f8] dark:bg-[#212121]"
+                className="p-2.5 border-t border-black/10 dark:border-white/10 flex items-center gap-2 bg-white/50 dark:bg-black/25 backdrop-blur-md"
               >
                 <span className="w-6 h-6 rounded-full bg-[#e5e5e5] dark:bg-[#333] text-[#606060] dark:text-[#aaa] flex items-center justify-center shrink-0">
                   <User className="w-3.5 h-3.5" />
@@ -1019,7 +1032,7 @@ export function WatchView({
             className={`h-8 px-3 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
               relatedFilter === chip.id
                 ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
             }`}
           >
             {chip.label}
@@ -1063,7 +1076,7 @@ export function WatchView({
       aria-label={isMinimized ? `Miniplayer: ${video.title}` : undefined}
       className={
         isMinimized
-          ? 'yt-miniplayer-dock fixed bottom-12 md:bottom-4 left-2 right-2 md:left-auto md:right-5 md:w-[420px] z-50 bg-white dark:bg-[#282828] rounded-xl shadow-xl border border-black/15 dark:border-white/15 overflow-hidden transition-all'
+          ? 'yt-miniplayer-dock fixed bottom-12 md:bottom-4 left-2 right-2 md:left-auto md:right-5 md:w-[420px] z-50 rounded-2xl overflow-hidden transition-all'
           : 'w-full'
       }
     >
@@ -1074,7 +1087,7 @@ export function WatchView({
               type="button"
               data-testid="watch-back-button"
               onClick={onBack}
-              className="h-9 px-3.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2 transition-colors"
+              className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2"
             >
               <ArrowLeft className="w-4 h-4 shrink-0" />
               <span>{backLabel}</span>
@@ -1085,7 +1098,7 @@ export function WatchView({
               type="button"
               data-testid="watch-home-button"
               onClick={onGoHome}
-              className="h-9 px-3.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2 transition-colors"
+              className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2"
             >
               <Home className="w-4 h-4 shrink-0" />
               <span>Home</span>

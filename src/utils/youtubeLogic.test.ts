@@ -30,8 +30,14 @@ import {
   mapPipedSearchItems,
   mapInnertubeChannelNode,
   mapInnertubePlaylistNode,
+  parsePublishedTextToTimestamp,
+  hasChannelUnseenNewUploads,
+  getChannelLatestUploadTimestamp,
+  sortSubscribedCreatorsByLatestUpload,
+  deduplicateChannelsList,
+  buildSubscriptionFeedVideos,
 } from './youtubeLogic';
-import type { CommentItem, Video } from '../types/youtube';
+import type { Channel, CommentItem, Video } from '../types/youtube';
 
 const sampleVideos: Video[] = [
   {
@@ -639,3 +645,99 @@ test('resolves reliable playable stream IDs for member-only videos and failed st
     'exactTopic1'
   );
 });
+
+test('parses YouTube relative published dates deterministically and prioritizes creators with latest uploads and unseen blue-dot state', () => {
+  const refNow = 1_760_000_000_000;
+  const ts2Hours = parsePublishedTextToTimestamp('2 hours ago', refNow);
+  const ts3Days = parsePublishedTextToTimestamp('Streamed 3 days ago', refNow);
+  const ts2Weeks = parsePublishedTextToTimestamp('2 weeks ago', refNow);
+  const tsLive = parsePublishedTextToTimestamp('Streaming live now', refNow);
+
+  assert.ok(tsLive > ts2Hours);
+  assert.ok(ts2Hours > ts3Days);
+  assert.ok(ts3Days > ts2Weeks);
+
+  const creatorOld: Channel = {
+    id: 'UC_old',
+    name: 'Archive Tech',
+    handle: '@archivetech',
+    verified: true,
+    subscribers: 500000,
+    avatarBg: 'from-zinc-700 to-zinc-900',
+    avatarText: 'AT',
+    avatarAccent: '#ffffff',
+    bannerGradient: 'from-zinc-900 to-black',
+    description: '',
+    joinedDate: 'Joined 2020',
+    totalViews: '10M views',
+  };
+
+  const creatorLatest: Channel = {
+    ...creatorOld,
+    id: 'UC_latest',
+    name: 'Fresh Studio',
+    handle: '@freshstudio',
+    subscribers: 1200000,
+  };
+
+  const creatorNoUploads: Channel = {
+    ...creatorOld,
+    id: 'UC_empty',
+    name: 'Quiet Channel',
+    handle: '@quietchannel',
+    subscribers: 80000,
+  };
+
+  const videos: Video[] = [
+    {
+      ...sampleVideos[0],
+      id: 'vid_old_1',
+      channelId: 'UC_old',
+      channelName: 'Archive Tech',
+      uploadedAt: '2 weeks ago',
+      uploadedTimestamp: ts2Weeks,
+    },
+    {
+      ...sampleVideos[0],
+      id: 'vid_latest_1',
+      channelId: 'UC_latest',
+      channelName: 'Fresh Studio',
+      uploadedAt: '2 hours ago',
+      uploadedTimestamp: ts2Hours,
+    },
+  ];
+
+  // Deduplication keeps real subscriber count intact and removes duplicates
+  const deduped = deduplicateChannelsList([creatorLatest, { ...creatorLatest, subscribers: 0 }]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].subscribers, 1200000);
+
+  // Unseen blue-dot detection: true before viewing/acknowledging, false after viewing or acknowledging
+  assert.equal(hasChannelUnseenNewUploads(creatorLatest, videos, [], {}), true);
+  assert.equal(hasChannelUnseenNewUploads(creatorLatest, videos, ['vid_latest_1'], {}), false);
+  assert.equal(hasChannelUnseenNewUploads(creatorLatest, videos, [], { UC_latest: ts2Hours + 1000 }), false);
+  assert.equal(hasChannelUnseenNewUploads(creatorNoUploads, videos, [], {}), false);
+
+  // Creator sorting: latest upload first, then older upload, then creator with no uploads
+  const sorted = sortSubscribedCreatorsByLatestUpload(
+    [creatorNoUploads, creatorOld, creatorLatest],
+    videos,
+    [],
+    {}
+  );
+  assert.deepEqual(
+    sorted.map((c) => c.id),
+    ['UC_latest', 'UC_old', 'UC_empty']
+  );
+  assert.equal(getChannelLatestUploadTimestamp(creatorLatest, videos), ts2Hours);
+
+  // Subscription feed videos: sorted by latest upload first and deduplicated
+  const feed = buildSubscriptionFeedVideos([creatorOld, creatorLatest], [...videos, videos[1]], 'ALL');
+  assert.deepEqual(
+    feed.map((v) => v.id),
+    ['vid_latest_1', 'vid_old_1']
+  );
+
+  assert.equal(getBackLabelForView('membership_creator'), 'Back to Memberships');
+});
+

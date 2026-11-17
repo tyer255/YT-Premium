@@ -132,7 +132,7 @@ export function VideoCard({
           onClick={() => onToggleWatchLater(video.id)}
           aria-label={isInWatchLater ? `Remove ${video.title} from Watch later` : `Save ${video.title} to Watch later`}
           title={isInWatchLater ? 'Added to Watch later' : 'Watch later'}
-          className="w-7 h-7 rounded bg-black/80 text-white flex items-center justify-center hover:bg-black"
+          className="w-7 h-7 rounded-md yt-liquid-glass-dark text-white flex items-center justify-center hover:bg-black/90"
         >
           {isInWatchLater ? <Check className="w-4 h-4" /> : <Clock className="w-4 h-4" />}
         </button>
@@ -141,7 +141,7 @@ export function VideoCard({
           onClick={() => onAddToQueue(video.id)}
           aria-label={`Add ${video.title} to queue`}
           title={isInQueue ? 'In queue' : 'Add to queue'}
-          className="w-7 h-7 rounded bg-black/80 text-white flex items-center justify-center hover:bg-black"
+          className="w-7 h-7 rounded-md yt-liquid-glass-dark text-white flex items-center justify-center hover:bg-black/90"
         >
           <ListPlus className="w-4 h-4" />
         </button>
@@ -154,7 +154,7 @@ export function VideoCard({
           <span>LIVE</span>
         </span>
       ) : (
-        <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-white text-[12px] font-medium leading-none tabular-nums">
+        <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-white/10 text-white text-[12px] font-medium leading-none tabular-nums">
           {formatDuration(video.durationSeconds)}
         </span>
       )}
@@ -166,7 +166,7 @@ export function VideoCard({
     menuOpen && (
       <div
         onClick={(e) => e.stopPropagation()}
-        className="absolute right-0 top-8 w-56 bg-white dark:bg-[#282828] rounded-xl shadow-[0_6px_24px_rgba(0,0,0,0.22)] border border-black/10 dark:border-white/10 py-2 z-30 text-sm text-[#0f0f0f] dark:text-[#f1f1f1]"
+        className="absolute right-0 top-8 w-56 yt-liquid-glass-popover rounded-2xl py-2 z-30 text-sm text-[#0f0f0f] dark:text-[#f1f1f1]"
       >
         <button
           type="button"

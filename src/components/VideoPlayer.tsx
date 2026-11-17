@@ -1442,7 +1442,7 @@ export function VideoPlayer({
             setMuted(false);
             setAutoMutedForPlayback(false);
           }}
-          className="absolute bottom-16 left-3 sm:left-4 z-35 h-8 px-3 rounded-full bg-black/80 hover:bg-black text-white text-xs font-medium inline-flex items-center gap-1.5 border border-white/20 shadow-lg cursor-pointer"
+          className="absolute bottom-16 left-3 sm:left-4 z-35 h-8 px-3 rounded-full yt-liquid-glass-dark hover:bg-black/90 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
         >
           <VolumeX className="w-3.5 h-3.5" />
           <span>Tap to unmute</span>
@@ -1515,7 +1515,7 @@ export function VideoPlayer({
       {qualityNotice && !isMinimized && (
         <div
           data-testid="player-quality-toast"
-          className="absolute top-14 right-3 sm:right-4 z-45 px-3 py-1.5 rounded-lg bg-black/85 text-white text-xs font-medium shadow-lg border border-white/15 pointer-events-none"
+          className="absolute top-14 right-3 sm:right-4 z-45 px-3 py-1.5 rounded-xl yt-liquid-glass-dark text-white text-xs font-medium pointer-events-none"
         >
           {qualityNotice}
         </div>
@@ -1586,8 +1586,8 @@ export function VideoPlayer({
               aria-label="Player settings"
               aria-expanded={settingsOpen}
               title={`Settings (${activeQualityOption.label}${activeQualityOption.badge ? ` ${activeQualityOption.badge}` : ''})`}
-              className={`relative h-8 sm:h-9 px-2 rounded-full flex items-center gap-1.5 text-white hover:bg-white/15 transition-colors ${
-                settingsOpen ? 'bg-white/15' : ''
+              className={`relative h-8 sm:h-9 px-2.5 rounded-full flex items-center gap-1.5 text-white yt-liquid-glass-dark hover:bg-white/20 transition-colors ${
+                settingsOpen ? 'bg-white/20' : ''
               }`}
             >
               <span
@@ -1612,7 +1612,7 @@ export function VideoPlayer({
               <div
                 data-testid="player-settings-menu"
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-10 w-60 sm:w-64 max-h-[260px] sm:max-h-[320px] overflow-y-auto rounded-xl bg-[#181818]/95 backdrop-blur-md text-white border border-white/15 shadow-2xl p-2 z-50 text-xs"
+                className="absolute right-0 top-10 w-60 sm:w-64 max-h-[260px] sm:max-h-[320px] overflow-y-auto rounded-2xl yt-liquid-glass-dark text-white p-2 z-50 text-xs"
               >
                 <div className="px-2 pt-1 pb-1.5 flex items-center justify-between border-b border-white/10">
                   <span className="text-[11px] font-semibold text-white/70 uppercase tracking-wider">
@@ -1731,7 +1731,7 @@ export function VideoPlayer({
           className="absolute inset-0 z-20 w-full h-full cursor-pointer bg-transparent flex items-center justify-center focus:outline-none"
         >
           {!isPlaying && effectiveLifecycleState !== 'error' && (
-            <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-black/65 text-white flex items-center justify-center shadow-xl backdrop-blur-sm transition-transform hover:scale-105">
+            <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-full yt-liquid-glass-dark text-white flex items-center justify-center transition-transform hover:scale-105">
               <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-white ml-0.5" />
             </span>
           )}
@@ -1858,7 +1858,7 @@ export function VideoPlayer({
           >
             {hoverTime !== null && !video.isLive && (
               <div
-                className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded bg-black/90 text-white text-[11px] font-medium tabular-nums pointer-events-none shadow"
+                className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-md yt-liquid-glass-dark text-white text-[11px] font-medium tabular-nums pointer-events-none"
                 style={{ left: `${hoverPercent}%` }}
               >
                 {formatDuration(hoverTime)}

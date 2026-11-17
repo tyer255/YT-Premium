@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BellRing,
   Check,
   Clock,
   ExternalLink,
   Globe,
+  Home,
   Info,
   ListVideo,
   Loader2,
@@ -22,15 +24,26 @@ import {
 } from 'lucide-react';
 import { VideoCard } from './VideoCard';
 import { ChannelAvatar } from './ChannelAvatar';
+import { SubscribeButton } from './SubscribeButton';
 import { VerifiedBadgeIcon, YouTubeMemberStarIcon } from './YouTubeIcons';
 import { CATEGORY_CHIPS } from '../constants/youtubeConfig';
-import { formatDuration, formatSubscribers, formatViews } from '../utils/youtubeLogic';
+import {
+  buildSubscriptionFeedVideos,
+  deduplicateChannelsList,
+  formatDuration,
+  formatSubscribers,
+  formatViews,
+  getChannelVideosForCreator,
+  hasChannelUnseenNewUploads,
+  sortSubscribedCreatorsByLatestUpload,
+} from '../utils/youtubeLogic';
 import type {
   Channel,
   ChannelPlaylist,
   HistoryEntry,
   Playlist,
   ShortItem,
+  SubscriptionNotificationPref,
   ThemeMode,
   Video,
 } from '../types/youtube';
@@ -52,89 +65,693 @@ export function SubscriptionsView({
   videos,
   channels,
   subscribedChannelIds,
+  subscribedChannelsList = [],
+  notificationPrefs = {},
+  onToggleSubscribe,
+  onChangeNotificationPref,
+  joinedChannelIds = [],
+  joinedChannelsList = [],
+  joinedTierMap = {},
+  onOpenMembershipCreator,
+  onLeaveMembership,
+  viewedVideoIds = [],
+  acknowledgedChannelAt = {},
+  onAcknowledgeChannelUploads,
+  onAcknowledgeAllUploads,
+  initialTab = 'all',
   handlers,
 }: {
   videos: Video[];
   channels: Channel[];
   subscribedChannelIds: string[];
+  subscribedChannelsList?: Channel[];
+  notificationPrefs?: Record<string, SubscriptionNotificationPref>;
+  onToggleSubscribe: (channelId: string) => void;
+  onChangeNotificationPref?: (channelId: string, pref: SubscriptionNotificationPref) => void;
+  joinedChannelIds?: string[];
+  joinedChannelsList?: Channel[];
+  joinedTierMap?: Record<string, string>;
+  onOpenMembershipCreator: (channelId: string) => void;
+  onLeaveMembership?: (channelId: string) => void;
+  viewedVideoIds?: string[];
+  acknowledgedChannelAt?: Record<string, number>;
+  onAcknowledgeChannelUploads?: (channelId: string) => void;
+  onAcknowledgeAllUploads?: () => void;
+  initialTab?: 'all' | 'channels' | 'memberships';
   handlers: SharedCardHandlers;
 }) {
-  const [selectedChannelId, setSelectedChannelId] = useState<string>('all');
-  const subChannels = channels.filter((c) => subscribedChannelIds.includes(c.id));
-  const filteredVideos = videos.filter((v) => {
-    if (!subscribedChannelIds.includes(v.channelId)) return false;
-    if (selectedChannelId !== 'all' && v.channelId !== selectedChannelId) return false;
-    return true;
-  });
+  const [sectionTab, setSectionTab] = useState<'all' | 'channels' | 'memberships'>(initialTab);
+  const [selectedChannelId, setSelectedChannelId] = useState<string>('ALL');
+
+  // Build deduplicated subscribed channels list and sort by latest uploads first
+  const rawSubChannels = deduplicateChannelsList([
+    ...subscribedChannelsList,
+    ...channels.filter((c) => subscribedChannelIds.includes(c.id)),
+  ]).filter((c) => subscribedChannelIds.includes(c.id));
+
+  const sortedSubChannels = sortSubscribedCreatorsByLatestUpload(
+    rawSubChannels,
+    videos,
+    viewedVideoIds,
+    acknowledgedChannelAt
+  );
+
+  // Build deduplicated joined membership creators list (completely independent from subscribedChannelIds!)
+  const joinedChannels = deduplicateChannelsList([
+    ...joinedChannelsList,
+    ...channels.filter((c) => joinedChannelIds.includes(c.id)),
+  ]).filter((c) => joinedChannelIds.includes(c.id));
+
+  const feedVideos = buildSubscriptionFeedVideos(sortedSubChannels, videos, selectedChannelId);
+  const viewedSet = new Set(viewedVideoIds);
+
+  const unseenCreatorCount = sortedSubChannels.filter((ch) =>
+    hasChannelUnseenNewUploads(ch, videos, viewedVideoIds, acknowledgedChannelAt)
+  ).length;
 
   return (
-    <div className="px-4 sm:px-6 py-5 max-w-[1600px] mx-auto">
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-[20px] font-bold">Latest</h1>
-      </div>
+    <div data-testid="subscriptions-view" className="px-4 sm:px-6 py-5 max-w-[1600px] mx-auto space-y-6">
+      {/* Top Header + 3-Section Switcher: All Subscriptions | Channels | Memberships */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-black/10 dark:border-white/10 pb-4">
+        <div>
+          <h1 className="text-[22px] sm:text-[26px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
+            Subscriptions
+          </h1>
+          <p className="text-xs sm:text-sm text-[#606060] dark:text-[#aaa] mt-0.5">
+            Latest uploads from your subscribed creators and your active channel memberships
+          </p>
+        </div>
 
-      {/* Subscribed Channels Strip */}
-      {subChannels.length > 0 && (
-        <div className="flex items-center gap-2 mb-6 overflow-x-auto no-scrollbar pb-1">
-          <button
-            type="button"
-            onClick={() => setSelectedChannelId('all')}
-            className={`h-8 px-3.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
-              selectedChannelId === 'all'
-                ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Subscription sections"
+            className="inline-flex items-center p-1 rounded-full yt-liquid-glass-pill"
           >
-            All channels
-          </button>
-          {subChannels.map((ch) => (
             <button
-              key={ch.id}
               type="button"
-              onClick={() => setSelectedChannelId(ch.id)}
-              className={`h-8 pl-1.5 pr-3 rounded-lg text-sm font-medium flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
-                selectedChannelId === ch.id
-                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+              role="tab"
+              aria-selected={sectionTab === 'all'}
+              data-testid="subscriptions-tab-all"
+              onClick={() => setSectionTab('all')}
+              className={`h-8 px-4 rounded-full text-xs sm:text-sm font-semibold transition-all ${
+                sectionTab === 'all'
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] shadow-sm'
+                  : 'text-[#606060] dark:text-[#aaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1]'
               }`}
             >
-              <ChannelAvatar channel={ch} size="xs" />
-              <span>{ch.name}</span>
+              All Subscriptions
             </button>
-          ))}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sectionTab === 'channels'}
+              data-testid="subscriptions-tab-channels"
+              onClick={() => setSectionTab('channels')}
+              className={`h-8 px-4 rounded-full text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-all ${
+                sectionTab === 'channels'
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] shadow-sm'
+                  : 'text-[#606060] dark:text-[#aaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1]'
+              }`}
+            >
+              <span>Channels</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/15 text-[11px] tabular-nums">
+                {sortedSubChannels.length}
+              </span>
+              {unseenCreatorCount > 0 && (
+                <span
+                  data-testid="channels-tab-blue-dot"
+                  className="w-2 h-2 rounded-full bg-[#065fd4] dark:bg-[#3ea6ff]"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sectionTab === 'memberships'}
+              data-testid="subscriptions-tab-memberships"
+              onClick={() => setSectionTab('memberships')}
+              className={`h-8 px-4 rounded-full text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-all ${
+                sectionTab === 'memberships'
+                  ? 'bg-[#107516] text-white dark:bg-[#2ba640] dark:text-[#0f0f0f] shadow-sm'
+                  : 'text-[#606060] dark:text-[#aaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1]'
+              }`}
+            >
+              <YouTubeMemberStarIcon className="w-3.5 h-3.5 text-[#107516] dark:text-[#2ba640]" />
+              <span>Memberships</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/15 text-[11px] tabular-nums">
+                {joinedChannels.length}
+              </span>
+            </button>
+          </div>
+
+          {unseenCreatorCount > 0 && onAcknowledgeAllUploads && (
+            <button
+              type="button"
+              data-testid="mark-all-uploads-seen-btn"
+              onClick={onAcknowledgeAllUploads}
+              className="h-8 px-3.5 rounded-full yt-liquid-glass-pill text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] flex items-center gap-1.5"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Mark new uploads as seen</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* SECTION 1: ALL SUBSCRIPTIONS */}
+      {sectionTab === 'all' && (
+        <div className="space-y-6">
+          {/* Quick Memberships Avatar Shelf (if user has joined any creators) */}
+          {joinedChannels.length > 0 && (
+            <div
+              data-testid="subscriptions-memberships-quick-shelf"
+              className="p-4 rounded-2xl yt-liquid-glass-card flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-[#107516]/15 dark:bg-[#2ba640]/20 text-[#107516] dark:text-[#2ba640] flex items-center justify-center shrink-0">
+                  <YouTubeMemberStarIcon className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                    Your Active Memberships
+                  </h2>
+                  <p className="text-xs text-[#606060] dark:text-[#aaa]">
+                    Click a creator’s profile picture to open their dedicated Member-Only Videos page
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 overflow-x-auto no-scrollbar py-1">
+                {joinedChannels.map((ch) => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    data-testid={`quick-membership-avatar-${ch.id}`}
+                    onClick={() => onOpenMembershipCreator(ch.id)}
+                    title={`Open ${ch.name} Member-Only Videos`}
+                    className="group flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-full yt-liquid-glass-pill hover:border-[#2ba640]/50 transition-all shrink-0"
+                  >
+                    <div className="relative">
+                      <ChannelAvatar channel={ch} size="sm" />
+                      <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#107516] dark:bg-[#2ba640] text-white flex items-center justify-center ring-2 ring-white dark:ring-[#0f0f0f]">
+                        <YouTubeMemberStarIcon className="w-2.5 h-2.5" />
+                      </span>
+                    </div>
+                    <div className="text-left">
+                      <p className="text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] group-hover:text-[#107516] dark:group-hover:text-[#2ba640] transition-colors">
+                        {ch.name}
+                      </p>
+                      <p className="text-[10px] text-[#107516] dark:text-[#2ba640] font-medium">
+                        {joinedTierMap[ch.id] || 'Member'}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Subscribed Creators Strip (Ordered by Latest Uploads First + Blue New Video Dot) */}
+          {sortedSubChannels.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                  Subscribed Creators
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setSectionTab('channels')}
+                  className="text-xs font-semibold text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
+                >
+                  Manage all ({sortedSubChannels.length})
+                </button>
+              </div>
+
+              <div
+                data-testid="subscribed-creators-strip"
+                className="flex items-center gap-3 overflow-x-auto no-scrollbar py-1"
+              >
+                <button
+                  type="button"
+                  data-testid="filter-all-subscribed-channels"
+                  onClick={() => setSelectedChannelId('ALL')}
+                  className={`h-10 px-4 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
+                    selectedChannelId === 'ALL'
+                      ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                      : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
+                  }`}
+                >
+                  All uploads
+                </button>
+
+                {sortedSubChannels.map((ch) => {
+                  const hasNew = hasChannelUnseenNewUploads(
+                    ch,
+                    videos,
+                    viewedVideoIds,
+                    acknowledgedChannelAt
+                  );
+                  const isSelected = selectedChannelId === ch.id;
+
+                  return (
+                    <div
+                      key={ch.id}
+                      data-testid={`subscribed-creator-pill-${ch.id}`}
+                      className={`h-10 pl-1.5 pr-3 rounded-full flex items-center gap-2 shrink-0 transition-all ${
+                        isSelected
+                          ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                          : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
+                      }`}
+                    >
+                      {/* Clicking the creator's avatar opens their channel page */}
+                      <button
+                        type="button"
+                        data-testid={`subscribed-creator-avatar-${ch.id}`}
+                        onClick={() => {
+                          onAcknowledgeChannelUploads?.(ch.id);
+                          handlers.onOpenChannel(ch.id);
+                        }}
+                        title={`Open ${ch.name} channel page`}
+                        className="relative rounded-full focus:outline-none group"
+                      >
+                        <ChannelAvatar
+                          channel={ch}
+                          size="xs"
+                          className="group-hover:ring-2 group-hover:ring-[#065fd4] transition-all"
+                        />
+                      </button>
+
+                      {/* Clicking the creator's name filters the feed or opens channel on double click */}
+                      <button
+                        type="button"
+                        data-testid={`subscribed-creator-filter-${ch.id}`}
+                        onClick={() =>
+                          setSelectedChannelId((prev) => (prev === ch.id ? 'ALL' : ch.id))
+                        }
+                        className="text-xs sm:text-sm font-medium whitespace-nowrap flex items-center gap-1.5"
+                      >
+                        <span>{ch.name}</span>
+                        {hasNew && (
+                          <span
+                            data-testid="new-video-blue-dot"
+                            title="New unviewed upload"
+                            className="w-2 h-2 rounded-full bg-[#065fd4] dark:bg-[#3ea6ff] shrink-0"
+                          />
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Selected Creator Quick Banner when filtered */}
+          {selectedChannelId !== 'ALL' && (
+            <div className="p-3.5 rounded-2xl yt-liquid-glass-card flex flex-wrap items-center justify-between gap-3">
+              {(() => {
+                const activeCh = sortedSubChannels.find((c) => c.id === selectedChannelId);
+                if (!activeCh) return null;
+                return (
+                  <>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => handlers.onOpenChannel(activeCh.id)}
+                        className="shrink-0"
+                      >
+                        <ChannelAvatar channel={activeCh} size="md" />
+                      </button>
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => handlers.onOpenChannel(activeCh.id)}
+                          className="text-sm font-bold hover:underline flex items-center gap-1"
+                        >
+                          <span className="truncate">{activeCh.name}</span>
+                          {activeCh.verified && (
+                            <VerifiedBadgeIcon className="w-3.5 h-3.5 text-[#606060] dark:text-[#aaa]" />
+                          )}
+                        </button>
+                        <p className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
+                          {activeCh.handle}
+                          {activeCh.subscribers > 0
+                            ? ` · ${formatSubscribers(activeCh.subscribers)}`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handlers.onOpenChannel(activeCh.id)}
+                        className="h-8 px-3.5 rounded-full yt-liquid-glass-pill text-xs font-semibold"
+                      >
+                        Visit channel
+                      </button>
+                      <SubscribeButton
+                        channelId={activeCh.id}
+                        channelName={activeCh.name}
+                        isSubscribed={subscribedChannelIds.includes(activeCh.id)}
+                        notificationPref={notificationPrefs[activeCh.id] || 'personalized'}
+                        onToggleSubscribe={onToggleSubscribe}
+                        onChangeNotificationPref={onChangeNotificationPref}
+                        size="sm"
+                        testId={`sub-strip-subscribe-btn-${activeCh.id}`}
+                      />
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Latest Videos Feed from Subscribed Creators */}
+          {sortedSubChannels.length === 0 ? (
+            <div
+              data-testid="subscriptions-empty-state"
+              className="py-16 text-center max-w-md mx-auto yt-liquid-glass-card rounded-2xl p-8"
+            >
+              <p className="text-lg font-bold">Don’t miss new videos</p>
+              <p className="text-sm text-[#606060] dark:text-[#aaa] mt-1.5">
+                Subscribe to any creator on their channel or video page to see their latest uploads prioritized here.
+              </p>
+            </div>
+          ) : feedVideos.length === 0 ? (
+            <div className="py-14 text-center max-w-md mx-auto">
+              <p className="text-base font-semibold">No recent uploads found in feed</p>
+              <p className="text-xs text-[#606060] dark:text-[#aaa] mt-1">
+                Click any creator’s avatar above to open their full channel library.
+              </p>
+            </div>
+          ) : (
+            <div>
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-[18px] font-bold">Latest uploads</h2>
+                <span className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
+                  {feedVideos.length} {feedVideos.length === 1 ? 'video' : 'videos'} · Newest first
+                </span>
+              </div>
+              <div
+                data-testid="subscriptions-feed-grid"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8"
+              >
+                {feedVideos.map((v) => {
+                  const ch =
+                    sortedSubChannels.find((c) => c.id === v.channelId) ||
+                    channels.find((c) => c.id === v.channelId) ||
+                    sortedSubChannels[0];
+                  if (!ch) return null;
+                  const isUnseen =
+                    !viewedSet.has(v.id) &&
+                    (v.uploadedTimestamp || 0) > (acknowledgedChannelAt[ch.id] || 0);
+                  return (
+                    <div key={v.id} className="relative">
+                      {isUnseen && (
+                        <span
+                          data-testid="feed-video-new-badge"
+                          className="absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#065fd4] text-white text-[10px] font-bold shadow-md pointer-events-none"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                          <span>NEW</span>
+                        </span>
+                      )}
+                      <VideoCard
+                        video={v}
+                        channel={ch}
+                        isInWatchLater={handlers.watchLaterIds.includes(v.id)}
+                        isInQueue={handlers.queueIds.includes(v.id)}
+                        onPlay={handlers.onPlayVideo}
+                        onOpenChannel={handlers.onOpenChannel}
+                        onToggleWatchLater={handlers.onToggleWatchLater}
+                        onAddToQueue={handlers.onAddToQueue}
+                        onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                        onShare={handlers.onShare}
+                        onNotInterested={handlers.onNotInterested}
+                        onReport={handlers.onReport}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {filteredVideos.length === 0 ? (
-        <div className="py-16 text-center max-w-md mx-auto">
-          <p className="text-lg font-semibold">Don’t miss new videos</p>
-          <p className="text-sm text-[#606060] dark:text-[#aaa] mt-1">
-            Subscribe to channels on YouTube to see their latest uploads here.
-          </p>
+      {/* SECTION 2: CHANNELS DIRECTORY (All Subscribed Creators with Avatar -> Channel Page & Direct Unsubscribe) */}
+      {sectionTab === 'channels' && (
+        <div data-testid="subscriptions-channels-section" className="space-y-4">
+          {sortedSubChannels.length === 0 ? (
+            <div className="py-16 text-center max-w-md mx-auto yt-liquid-glass-card rounded-2xl p-8">
+              <p className="text-lg font-bold">No subscribed channels yet</p>
+              <p className="text-sm text-[#606060] dark:text-[#aaa] mt-1">
+                Click Subscribe on any creator’s channel or video to add them to your Subscription section.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {sortedSubChannels.map((ch) => {
+                const hasNew = hasChannelUnseenNewUploads(
+                  ch,
+                  videos,
+                  viewedVideoIds,
+                  acknowledgedChannelAt
+                );
+                const creatorVideos = getChannelVideosForCreator(ch, videos);
+                const latestVideo = creatorVideos[0];
+
+                return (
+                  <div
+                    key={ch.id}
+                    data-testid={`subscription-channel-card-${ch.id}`}
+                    className="p-4 rounded-2xl yt-liquid-glass-card flex items-center justify-between gap-4 hover:border-black/20 dark:hover:border-white/20 transition-all"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                      {/* Clickable Creator Avatar -> Opens Creator's Channel Page */}
+                      <button
+                        type="button"
+                        data-testid={`channel-card-avatar-${ch.id}`}
+                        onClick={() => {
+                          onAcknowledgeChannelUploads?.(ch.id);
+                          handlers.onOpenChannel(ch.id);
+                        }}
+                        aria-label={`Open ${ch.name} channel`}
+                        className="relative shrink-0 rounded-full group focus:outline-none"
+                      >
+                        <ChannelAvatar
+                          channel={ch}
+                          size="lg"
+                          className="group-hover:scale-105 transition-transform"
+                        />
+                        {hasNew && (
+                          <span
+                            data-testid="new-video-blue-dot"
+                            title="New uploads available"
+                            className="absolute top-0 right-0 w-3 h-3 rounded-full bg-[#065fd4] dark:bg-[#3ea6ff] ring-2 ring-white dark:ring-[#0f0f0f]"
+                          />
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`channel-card-name-${ch.id}`}
+                            onClick={() => {
+                              onAcknowledgeChannelUploads?.(ch.id);
+                              handlers.onOpenChannel(ch.id);
+                            }}
+                            className="text-base font-bold text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline truncate text-left"
+                          >
+                            {ch.name}
+                          </button>
+                          {ch.verified && (
+                            <VerifiedBadgeIcon className="w-4 h-4 text-[#606060] dark:text-[#aaa] shrink-0" />
+                          )}
+                          {hasNew && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#065fd4]/12 dark:bg-[#3ea6ff]/18 text-[#065fd4] dark:text-[#3ea6ff] text-[10px] font-bold shrink-0">
+                              New upload
+                            </span>
+                          )}
+                        </div>
+
+                        <p
+                          data-testid={`channel-card-meta-${ch.id}`}
+                          className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums truncate mt-0.5"
+                        >
+                          <span>{ch.handle}</span>
+                          {ch.subscribers > 0 && (
+                            <>
+                              <span> · </span>
+                              <span>{formatSubscribers(ch.subscribers)}</span>
+                            </>
+                          )}
+                        </p>
+
+                        {latestVideo && (
+                          <p className="text-[11px] text-[#606060] dark:text-[#aaa] truncate mt-1">
+                            Latest: <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">{latestVideo.title}</span>{' '}
+                            ({latestVideo.uploadedAt})
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <SubscribeButton
+                        channelId={ch.id}
+                        channelName={ch.name}
+                        isSubscribed={subscribedChannelIds.includes(ch.id)}
+                        notificationPref={notificationPrefs[ch.id] || 'personalized'}
+                        onToggleSubscribe={onToggleSubscribe}
+                        onChangeNotificationPref={onChangeNotificationPref}
+                        size="sm"
+                        testId={`channel-card-subscribe-btn-${ch.id}`}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-          {filteredVideos.map((v) => {
-            const ch = channels.find((c) => c.id === v.channelId) || channels[0];
-            if (!ch) return null;
-            return (
-              <VideoCard
-                key={v.id}
-                video={v}
-                channel={ch}
-                isInWatchLater={handlers.watchLaterIds.includes(v.id)}
-                isInQueue={handlers.queueIds.includes(v.id)}
-                onPlay={handlers.onPlayVideo}
-                onOpenChannel={handlers.onOpenChannel}
-                onToggleWatchLater={handlers.onToggleWatchLater}
-                onAddToQueue={handlers.onAddToQueue}
-                onOpenSavePlaylist={handlers.onOpenSavePlaylist}
-                onShare={handlers.onShare}
-                onNotInterested={handlers.onNotInterested}
-                onReport={handlers.onReport}
-              />
-            );
-          })}
+      )}
+
+      {/* SECTION 3: MEMBERSHIPS AREA (Joined Creators -> Click Avatar to Open Dedicated Member-Only Videos Page) */}
+      {sectionTab === 'memberships' && (
+        <div data-testid="subscriptions-memberships-section" className="space-y-6">
+          {joinedChannels.length === 0 ? (
+            <div
+              data-testid="memberships-empty-state"
+              className="py-16 text-center max-w-md mx-auto yt-liquid-glass-card rounded-2xl p-8"
+            >
+              <div className="w-12 h-12 mx-auto rounded-full bg-[#107516]/15 dark:bg-[#2ba640]/20 text-[#107516] dark:text-[#2ba640] flex items-center justify-center mb-3">
+                <YouTubeMemberStarIcon className="w-6 h-6" />
+              </div>
+              <p className="text-lg font-bold">No active channel memberships</p>
+              <p className="text-sm text-[#606060] dark:text-[#aaa] mt-1.5">
+                Click the <strong>Join</strong> button on any creator’s channel or video to unlock their Member-Only Videos hub here.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Circular Creator Profile Logos Row (Click Avatar -> Open Dedicated Member-Only Videos Page) */}
+              <div>
+                <h2 className="text-sm font-bold text-[#0f0f0f] dark:text-[#f1f1f1] mb-3">
+                  Joined Creators — Click a creator’s profile picture to open their Member-Only Videos
+                </h2>
+                <div
+                  data-testid="membership-creators-avatar-row"
+                  className="flex items-center gap-5 overflow-x-auto no-scrollbar py-2"
+                >
+                  {joinedChannels.map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      data-testid={`membership-creator-avatar-btn-${ch.id}`}
+                      onClick={() => onOpenMembershipCreator(ch.id)}
+                      className="group flex flex-col items-center gap-2 w-24 shrink-0 text-center focus:outline-none"
+                    >
+                      <div className="relative p-1 rounded-full bg-gradient-to-tr from-[#107516] via-[#2ba640] to-[#3ea6ff] group-hover:scale-105 transition-transform">
+                        <div className="rounded-full p-0.5 bg-white dark:bg-[#0f0f0f]">
+                          <ChannelAvatar channel={ch} size="lg" />
+                        </div>
+                        <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full bg-[#107516] dark:bg-[#2ba640] text-white flex items-center justify-center ring-2 ring-white dark:ring-[#0f0f0f]">
+                          <YouTubeMemberStarIcon className="w-3 h-3" />
+                        </span>
+                      </div>
+                      <div className="w-full">
+                        <p className="text-xs font-bold text-[#0f0f0f] dark:text-[#f1f1f1] truncate group-hover:text-[#107516] dark:group-hover:text-[#2ba640]">
+                          {ch.name}
+                        </p>
+                        <p className="text-[10px] font-semibold text-[#107516] dark:text-[#2ba640] truncate">
+                          {joinedTierMap[ch.id] || 'Member'}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Detailed Membership Creator Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {joinedChannels.map((ch) => {
+                  const tierName = joinedTierMap[ch.id] || 'Member';
+                  return (
+                    <div
+                      key={ch.id}
+                      data-testid={`membership-creator-card-${ch.id}`}
+                      className="p-5 rounded-2xl yt-liquid-glass-card border border-[#2ba640]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-4 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenMembershipCreator(ch.id)}
+                          aria-label={`Open ${ch.name} dedicated membership page`}
+                          className="relative shrink-0 group"
+                        >
+                          <ChannelAvatar
+                            channel={ch}
+                            size="lg"
+                            className="group-hover:scale-105 transition-transform"
+                          />
+                          <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#107516] dark:bg-[#2ba640] text-white flex items-center justify-center ring-2 ring-white dark:ring-[#0f0f0f]">
+                            <YouTubeMemberStarIcon className="w-3 h-3" />
+                          </span>
+                        </button>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => onOpenMembershipCreator(ch.id)}
+                              className="text-base font-bold text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline truncate text-left"
+                            >
+                              {ch.name}
+                            </button>
+                            {ch.verified && (
+                              <VerifiedBadgeIcon className="w-4 h-4 text-[#606060] dark:text-[#aaa] shrink-0" />
+                            )}
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#107516]/15 dark:bg-[#2ba640]/20 text-[#107516] dark:text-[#2ba640] text-[11px] font-semibold">
+                              <YouTubeMemberStarIcon className="w-3 h-3" />
+                              <span>Joined · {tierName}</span>
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#606060] dark:text-[#aaa] mt-0.5 tabular-nums">
+                            {ch.handle}
+                            {ch.subscribers > 0 ? ` · ${formatSubscribers(ch.subscribers)}` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          data-testid={`open-member-videos-btn-${ch.id}`}
+                          onClick={() => onOpenMembershipCreator(ch.id)}
+                          className="h-9 px-4 rounded-full bg-[#107516] hover:bg-[#0d6212] text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                        >
+                          Member-only videos
+                        </button>
+                        {onLeaveMembership && (
+                          <button
+                            type="button"
+                            data-testid={`card-leave-membership-btn-${ch.id}`}
+                            onClick={() => onLeaveMembership(ch.id)}
+                            className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-xs font-semibold text-[#cc0000] dark:text-[#ff6b6b] hover:bg-[#cc0000]/10 whitespace-nowrap"
+                          >
+                            Leave
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -537,6 +1154,9 @@ export function SearchView({
   subscribedChannelIds = [],
   onToggleSubscribe,
   isSearching = false,
+  onBack,
+  backLabel = 'Back to Home',
+  onGoHome,
   handlers,
 }: {
   query: string;
@@ -546,6 +1166,9 @@ export function SearchView({
   subscribedChannelIds?: string[];
   onToggleSubscribe?: (channelId: string) => void;
   isSearching?: boolean;
+  onBack?: () => void;
+  backLabel?: string;
+  onGoHome?: () => void;
   handlers: SharedCardHandlers;
 }) {
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -575,16 +1198,51 @@ export function SearchView({
 
   return (
     <div className="px-4 sm:px-6 py-4 max-w-[1100px] mx-auto">
+      {/* Top Back to Home / Previous View Bar */}
+      {(onBack || onGoHome) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            {onBack && (
+              <button
+                type="button"
+                data-testid="search-back-button"
+                onClick={onBack}
+                className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0" />
+                <span>{backLabel}</span>
+              </button>
+            )}
+            {onGoHome && backLabel !== 'Back to Home' && (
+              <button
+                type="button"
+                data-testid="search-home-button"
+                onClick={onGoHome}
+                className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Home className="w-4 h-4 shrink-0" />
+                <span>Home</span>
+              </button>
+            )}
+          </div>
+          {query && (
+            <span className="text-xs sm:text-sm text-[#606060] dark:text-[#aaa] truncate max-w-full">
+              Search results for <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">“{query}”</strong>
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="flex items-center gap-2 mb-5 overflow-x-auto no-scrollbar">
         {filterChips.map((chip) => (
           <button
             key={chip}
             type="button"
             onClick={() => setCategoryFilter(chip)}
-            className={`h-8 px-3 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`h-8 px-3.5 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
               categoryFilter === chip
                 ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
             }`}
           >
             {chip}
@@ -714,24 +1372,15 @@ export function SearchView({
                       )}
                     </div>
 
-                    <div className="shrink-0 flex items-center gap-2">
+                    <div className="shrink-0 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                       {onToggleSubscribe && (
-                        <button
-                          type="button"
-                          data-testid="search-channel-subscribe-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleSubscribe(ch.id);
-                          }}
-                          className={`h-9 px-5 rounded-full text-sm font-semibold flex items-center gap-2 transition-colors ${
-                            isSub
-                              ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-                              : 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] hover:bg-[#272727] dark:hover:bg-[#d9d9d9]'
-                          }`}
-                        >
-                          {isSub && <BellRing className="w-4 h-4" />}
-                          <span>{isSub ? 'Subscribed' : 'Subscribe'}</span>
-                        </button>
+                        <SubscribeButton
+                          channelId={ch.id}
+                          channelName={ch.name}
+                          isSubscribed={isSub}
+                          onToggleSubscribe={onToggleSubscribe}
+                          testId="search-channel-subscribe-btn"
+                        />
                       )}
                     </div>
                   </div>
@@ -798,10 +1447,16 @@ export function ChannelView({
   isLoadingMoreVideos = false,
   onLoadMoreVideos,
   isSubscribed,
+  notificationPref = 'personalized',
   onToggleSubscribe,
+  onChangeNotificationPref,
   isMember,
   onOpenMembership,
+  onOpenMembershipCreator,
   onOpenShort,
+  onBack,
+  backLabel = 'Back to Home',
+  onGoHome,
   handlers,
 }: {
   channel: Channel;
@@ -815,10 +1470,16 @@ export function ChannelView({
   isLoadingMoreVideos?: boolean;
   onLoadMoreVideos?: () => void;
   isSubscribed: boolean;
+  notificationPref?: SubscriptionNotificationPref;
   onToggleSubscribe: (channelId: string) => void;
+  onChangeNotificationPref?: (channelId: string, pref: SubscriptionNotificationPref) => void;
   isMember: boolean;
   onOpenMembership: (channelId: string) => void;
+  onOpenMembershipCreator?: (channelId: string) => void;
   onOpenShort: (shortId: string) => void;
+  onBack?: () => void;
+  backLabel?: string;
+  onGoHome?: () => void;
   handlers: SharedCardHandlers;
 }) {
   const [tab, setTab] = useState<'Home' | 'Videos' | 'Shorts' | 'Live' | 'Membership' | 'Playlists' | 'About'>('Home');
@@ -907,6 +1568,34 @@ export function ChannelView({
 
   return (
     <div data-testid="channel-profile-page" className="max-w-[1380px] mx-auto px-4 sm:px-6 pb-14">
+      {/* Top Back / Home Navigation Bar */}
+      {(onBack || onGoHome) && (
+        <div className="pt-3 pb-1 flex items-center gap-2">
+          {onBack && (
+            <button
+              type="button"
+              data-testid="channel-back-button"
+              onClick={onBack}
+              className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>{backLabel}</span>
+            </button>
+          )}
+          {onGoHome && backLabel !== 'Back to Home' && (
+            <button
+              type="button"
+              data-testid="channel-home-button"
+              onClick={onGoHome}
+              className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Home className="w-4 h-4 shrink-0" />
+              <span>Home</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Channel Banner */}
       <div
         className={`h-32 sm:h-48 md:h-52 w-full rounded-2xl overflow-hidden bg-gradient-to-r ${channel.bannerGradient} mt-2 relative`}
@@ -990,29 +1679,43 @@ export function ChannelView({
             </div>
           )}
 
-          <div className="mt-3.5 flex items-center gap-2.5">
-            <button
-              type="button"
-              data-testid="channel-subscribe-button"
-              onClick={() => onToggleSubscribe(channel.id)}
-              className={`h-9 px-5 rounded-full text-sm font-semibold flex items-center gap-2 transition-colors ${
-                isSubscribed
-                  ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-                  : 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] hover:bg-[#272727] dark:hover:bg-[#d9d9d9]'
-              }`}
-            >
-              {isSubscribed && <BellRing className="w-4 h-4" />}
-              <span>{isSubscribed ? 'Subscribed' : 'Subscribe'}</span>
-            </button>
+          <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+            <SubscribeButton
+              channelId={channel.id}
+              channelName={channel.name}
+              isSubscribed={isSubscribed}
+              notificationPref={notificationPref}
+              onToggleSubscribe={onToggleSubscribe}
+              onChangeNotificationPref={onChangeNotificationPref}
+              testId="channel-subscribe-button"
+            />
 
-            {hasChannelMembership && (
+            {/* Join / Membership Button — Shown ONLY for creators who actually have YouTube Memberships enabled */}
+            {(hasChannelMembership || isMember) && (
               <button
                 type="button"
                 data-testid="channel-join-button"
                 onClick={() => onOpenMembership(channel.id)}
-                className="h-9 px-5 rounded-full text-sm font-medium bg-[#f2f2f2] hover:bg-[#e5e5e5] dark:bg-[#272727] dark:hover:bg-[#3f3f3f] text-[#0f0f0f] dark:text-[#f1f1f1] transition-colors whitespace-nowrap shrink-0"
+                className={`h-9 px-5 rounded-full text-sm font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
+                  isMember
+                    ? 'bg-[#107516]/12 dark:bg-[#2ba640]/18 text-[#107516] dark:text-[#2ba640] border border-[#107516]/30 dark:border-[#2ba640]/35'
+                    : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
+                }`}
               >
-                {isMember ? 'Perks' : 'Join'}
+                {isMember && <YouTubeMemberStarIcon className="w-3.5 h-3.5 shrink-0" />}
+                <span>{isMember ? 'Joined' : 'Join'}</span>
+              </button>
+            )}
+
+            {isMember && onOpenMembershipCreator && (
+              <button
+                type="button"
+                data-testid="channel-open-member-hub-btn"
+                onClick={() => onOpenMembershipCreator(channel.id)}
+                className="h-9 px-4 rounded-full bg-[#107516] hover:bg-[#0d6212] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <YouTubeMemberStarIcon className="w-3.5 h-3.5" />
+                <span>Member Videos Hub</span>
               </button>
             )}
           </div>
@@ -1773,3 +2476,273 @@ export function SettingsView({
     </div>
   );
 }
+
+export function MembershipCreatorView({
+  channel,
+  memberVideos = [],
+  isLoadingMemberVideos = false,
+  isSubscribed,
+  notificationPref = 'personalized',
+  onToggleSubscribe,
+  onChangeNotificationPref,
+  isMember,
+  memberTier = 'Member',
+  onOpenMembershipModal,
+  onLeaveMembership,
+  onBack,
+  onGoHome,
+  handlers,
+}: {
+  channel: Channel;
+  memberVideos?: Video[];
+  isLoadingMemberVideos?: boolean;
+  isSubscribed: boolean;
+  notificationPref?: SubscriptionNotificationPref;
+  onToggleSubscribe: (channelId: string) => void;
+  onChangeNotificationPref?: (channelId: string, pref: SubscriptionNotificationPref) => void;
+  isMember: boolean;
+  memberTier?: string;
+  onOpenMembershipModal: (channelId: string) => void;
+  onLeaveMembership: (channelId: string) => void;
+  onBack: () => void;
+  onGoHome: () => void;
+  handlers: SharedCardHandlers;
+}) {
+  const [confirmLeave, setConfirmLeave] = useState(false);
+
+  return (
+    <div
+      data-testid="membership-creator-page"
+      className="max-w-[1380px] mx-auto px-4 sm:px-6 pb-16 pt-4 space-y-6"
+    >
+      {/* Top Navigation Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="membership-creator-back-btn"
+            onClick={onBack}
+            className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>Back to Memberships</span>
+          </button>
+          <button
+            type="button"
+            data-testid="membership-creator-home-btn"
+            onClick={onGoHome}
+            className="h-9 px-3.5 rounded-full yt-liquid-glass-pill text-sm font-medium text-[#0f0f0f] dark:text-[#f1f1f1] inline-flex items-center gap-2 cursor-pointer"
+          >
+            <Home className="w-4 h-4 shrink-0" />
+            <span>Home</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          data-testid="membership-creator-open-channel-btn"
+          onClick={() => handlers.onOpenChannel(channel.id)}
+          className="h-9 px-4 rounded-full yt-liquid-glass-pill text-xs sm:text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]"
+        >
+          View public channel page
+        </button>
+      </div>
+
+      {/* Dedicated Creator Membership Header Card */}
+      <div className="p-6 sm:p-8 rounded-3xl yt-liquid-glass-card border border-[#2ba640]/30 relative overflow-hidden">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5 min-w-0">
+            <button
+              type="button"
+              onClick={() => handlers.onOpenChannel(channel.id)}
+              className="relative shrink-0 self-start sm:self-center group"
+            >
+              <div className="p-1 rounded-full bg-gradient-to-tr from-[#107516] via-[#2ba640] to-[#3ea6ff]">
+                <div className="p-0.5 rounded-full bg-white dark:bg-[#0f0f0f]">
+                  <ChannelAvatar channel={channel} size="xl" />
+                </div>
+              </div>
+              <span className="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-[#107516] dark:bg-[#2ba640] text-white flex items-center justify-center ring-2 ring-white dark:ring-[#0f0f0f]">
+                <YouTubeMemberStarIcon className="w-3.5 h-3.5" />
+              </span>
+            </button>
+
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1
+                  data-testid="membership-creator-name"
+                  className="text-2xl sm:text-3xl font-bold text-[#0f0f0f] dark:text-[#f1f1f1] truncate"
+                >
+                  {channel.name}
+                </h1>
+                {channel.verified && (
+                  <VerifiedBadgeIcon className="w-5 h-5 text-[#606060] dark:text-[#aaa] shrink-0" />
+                )}
+                <span
+                  data-testid="membership-creator-status-badge"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#107516] dark:bg-[#2ba640] text-white text-xs font-bold"
+                >
+                  <YouTubeMemberStarIcon className="w-3.5 h-3.5" />
+                  <span>{isMember ? `Active Member (${memberTier})` : 'Membership Hub'}</span>
+                </span>
+              </div>
+
+              <p
+                data-testid="membership-creator-meta"
+                className="text-sm text-[#606060] dark:text-[#aaa] tabular-nums"
+              >
+                <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                  {channel.handle}
+                </span>
+                {channel.subscribers > 0 && (
+                  <>
+                    <span> · </span>
+                    <span>{formatSubscribers(channel.subscribers)}</span>
+                  </>
+                )}
+              </p>
+
+              <p className="text-xs sm:text-sm text-[#606060] dark:text-[#aaa] max-w-2xl">
+                Dedicated Member-Only Videos hub for {channel.name}. Your membership status and normal channel subscription remain completely independent.
+              </p>
+            </div>
+          </div>
+
+          {/* Independent Subscribe + Membership Controls */}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <SubscribeButton
+              channelId={channel.id}
+              channelName={channel.name}
+              isSubscribed={isSubscribed}
+              notificationPref={notificationPref}
+              onToggleSubscribe={onToggleSubscribe}
+              onChangeNotificationPref={onChangeNotificationPref}
+              testId="membership-page-subscribe-btn"
+            />
+
+            <button
+              type="button"
+              onClick={() => onOpenMembershipModal(channel.id)}
+              className="h-9 px-4 rounded-full yt-liquid-glass-pill text-xs sm:text-sm font-semibold text-[#107516] dark:text-[#2ba640] flex items-center gap-1.5"
+            >
+              <YouTubeMemberStarIcon className="w-4 h-4" />
+              <span>Perks & Tiers</span>
+            </button>
+
+            {isMember && (
+              <>
+                {!confirmLeave ? (
+                  <button
+                    type="button"
+                    data-testid="dedicated-leave-membership-btn"
+                    onClick={() => setConfirmLeave(true)}
+                    className="h-9 px-4 rounded-full yt-liquid-glass-pill text-xs sm:text-sm font-semibold text-[#cc0000] dark:text-[#ff6b6b] hover:bg-[#cc0000]/10"
+                  >
+                    Leave membership
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmLeave(false)}
+                      className="h-8 px-3 rounded-full text-xs font-medium hover:bg-black/10 dark:hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="dedicated-confirm-leave-btn"
+                      onClick={() => {
+                        setConfirmLeave(false);
+                        onLeaveMembership(channel.id);
+                      }}
+                      className="h-8 px-3.5 rounded-full bg-[#cc0000] text-white text-xs font-semibold hover:bg-[#a80000]"
+                    >
+                      Confirm leave
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Member-Only Videos Section */}
+      <section data-testid="dedicated-member-videos-section" className="space-y-4">
+        <div className="flex items-center justify-between border-b border-black/10 dark:border-white/10 pb-3">
+          <div className="flex items-center gap-2.5">
+            <YouTubeMemberStarIcon className="w-5 h-5 text-[#107516] dark:text-[#2ba640]" />
+            <div>
+              <h2 className="text-lg sm:text-xl font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                Member-Only Videos
+              </h2>
+              <p className="text-xs text-[#606060] dark:text-[#aaa]">
+                Exclusive members-only uploads from {channel.name}
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-[#107516] dark:text-[#2ba640] tabular-nums">
+            {memberVideos.length} {memberVideos.length === 1 ? 'video' : 'videos'}
+          </span>
+        </div>
+
+        {isLoadingMemberVideos && memberVideos.length === 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div key={idx} className="space-y-3">
+                <div className="w-full aspect-video rounded-xl yt-shimmer" />
+                <div className="h-4 w-4/5 rounded yt-shimmer" />
+                <div className="h-3 w-1/2 rounded yt-shimmer" />
+              </div>
+            ))}
+          </div>
+        ) : memberVideos.length === 0 ? (
+          <div
+            data-testid="dedicated-member-videos-empty"
+            className="py-16 px-6 text-center max-w-lg mx-auto rounded-2xl yt-liquid-glass-card"
+          >
+            <YouTubeMemberStarIcon className="w-8 h-8 mx-auto text-[#107516] dark:text-[#2ba640] opacity-80 mb-3" />
+            <p className="text-base font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+              No member-only videos available right now
+            </p>
+            <p className="text-xs sm:text-sm text-[#606060] dark:text-[#aaa] mt-1.5 leading-relaxed">
+              {channel.name} doesn’t have any public UUMO member-only video streams indexed at the moment, or they haven’t published member-only videos yet. You can still enjoy your loyalty badge and custom emoji perks on their public channel.
+            </p>
+            <button
+              type="button"
+              onClick={() => handlers.onOpenChannel(channel.id)}
+              className="mt-4 h-9 px-4 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold"
+            >
+              Browse {channel.name}’s public videos
+            </button>
+          </div>
+        ) : (
+          <div
+            data-testid="dedicated-member-videos-grid"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8"
+          >
+            {memberVideos.map((v) => (
+              <VideoCard
+                key={v.id}
+                video={v}
+                channel={channel}
+                isInWatchLater={handlers.watchLaterIds.includes(v.id)}
+                isInQueue={handlers.queueIds.includes(v.id)}
+                onPlay={handlers.onPlayVideo}
+                onOpenChannel={handlers.onOpenChannel}
+                onToggleWatchLater={handlers.onToggleWatchLater}
+                onAddToQueue={handlers.onAddToQueue}
+                onOpenSavePlaylist={handlers.onOpenSavePlaylist}
+                onShare={handlers.onShare}
+                onNotInterested={handlers.onNotInterested}
+                onReport={handlers.onReport}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
