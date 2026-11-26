@@ -319,9 +319,11 @@ export function WatchView({
     });
   };
 
+  const isMembershipLocked = Boolean(video.isMembersOnly && !isMember);
+
   const primaryContent = (
     <div className="flex-1 min-w-0">
-      {/* Persistent Video Player Wrapper — stays at the exact same DOM node in both Watch and Mini Player modes */}
+      {/* Persistent Video Player Wrapper — gates playback if video.isMembersOnly && !isMember */}
       <div
         className={
           isMinimized
@@ -330,20 +332,78 @@ export function WatchView({
         }
       >
         <div className={isMinimized ? 'w-28 sm:w-32 aspect-video shrink-0 overflow-hidden rounded-lg' : 'w-full'}>
-          <VideoPlayer
-            video={video}
-            candidateVideos={allVideos}
-            currentTime={effectiveCurrentTime}
-            onTimeUpdate={setCurrentTime}
-            isPlaying={isPlaying}
-            onPlayingChange={setIsPlaying}
-            isMinimized={isMinimized}
-            onExpandFromMini={onExpandMiniplayer}
-            onEnded={handleEnded}
-          />
+          {isMembershipLocked ? (
+            <div
+              data-testid="members-only-player-gate"
+              className="relative w-full aspect-video rounded-xl overflow-hidden bg-[#0f0f0f] text-white select-none flex items-center justify-center"
+            >
+              {/* Background Thumbnail with Dark Blur Overlay */}
+              {video.thumbnail && (
+                <img
+                  src={video.thumbnail}
+                  alt={video.title}
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover opacity-35 blur-md scale-105 pointer-events-none"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/70 to-black/60 pointer-events-none" />
+
+              {isMinimized ? (
+                <div className="relative z-10 flex flex-col items-center justify-center p-1 text-center">
+                  <YouTubeMemberStarIcon className="w-5 h-5 text-[#2ba640]" />
+                  <span className="text-[9px] font-semibold text-[#2ba640] mt-0.5 leading-tight">
+                    Members only
+                  </span>
+                </div>
+              ) : (
+                <div className="relative z-10 max-w-md mx-auto px-6 py-8 flex flex-col items-center text-center">
+                  <div className="relative mb-3">
+                    <ChannelAvatar channel={channel} size="xl" />
+                    <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#107516] text-white flex items-center justify-center shadow-md ring-2 ring-[#0f0f0f]">
+                      <YouTubeMemberStarIcon className="w-4 h-4" />
+                    </span>
+                  </div>
+
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2ba640]/20 border border-[#2ba640]/40 text-[#2ba640] text-xs font-semibold mb-2.5">
+                    <YouTubeMemberStarIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>Members-only content</span>
+                  </span>
+
+                  <h2 className="text-lg sm:text-xl font-bold text-white leading-snug">
+                    This video is available to this channel&apos;s members
+                  </h2>
+                  <p className="text-xs sm:text-sm text-white/75 mt-1.5 leading-relaxed">
+                    Join <span className="font-semibold text-white">{channel.name}</span> to get access to members-only videos and exclusive channel perks.
+                  </p>
+
+                  <button
+                    type="button"
+                    data-testid="player-gate-join-button"
+                    onClick={() => onOpenMembership(channel.id)}
+                    className="mt-5 h-10 px-6 rounded-full bg-white text-[#0f0f0f] hover:bg-white/90 text-sm font-semibold inline-flex items-center gap-2 shadow-lg transition-transform active:scale-95 cursor-pointer"
+                  >
+                    <YouTubeMemberStarIcon className="w-4 h-4 text-[#107516] shrink-0" />
+                    <span>Join</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <VideoPlayer
+              video={video}
+              candidateVideos={allVideos}
+              currentTime={effectiveCurrentTime}
+              onTimeUpdate={setCurrentTime}
+              isPlaying={isPlaying}
+              onPlayingChange={setIsPlaying}
+              isMinimized={isMinimized}
+              onExpandFromMini={onExpandMiniplayer}
+              onEnded={handleEnded}
+            />
+          )}
         </div>
 
-        {/* Mini Player Info & ONLY Essential Controls (Play/Pause, Expand, Close) */}
+        {/* Mini Player Info & Essential Controls */}
         {isMinimized && (
           <>
             <button
@@ -360,21 +420,33 @@ export function WatchView({
               </p>
             </button>
 
-            <div className="flex items-center gap-0.5 pr-1 shrink-0">
-              <button
-                type="button"
-                data-testid="miniplayer-play-pause"
-                onClick={() => setIsPlaying((p) => !p)}
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-                title={isPlaying ? 'Pause' : 'Play'}
-                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 text-[#0f0f0f] dark:text-[#f1f1f1]"
-              >
-                {isPlaying ? (
-                  <Pause className="w-4 h-4 fill-current" />
-                ) : (
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
-                )}
-              </button>
+            <div className="flex items-center gap-1 pr-1 shrink-0">
+              {isMembershipLocked ? (
+                <button
+                  type="button"
+                  data-testid="miniplayer-join-btn"
+                  onClick={() => onOpenMembership(channel.id)}
+                  className="h-8 px-3 rounded-full bg-[#107516] hover:bg-[#0d6212] text-white text-xs font-semibold flex items-center gap-1"
+                >
+                  <YouTubeMemberStarIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Join</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="miniplayer-play-pause"
+                  onClick={() => setIsPlaying((p) => !p)}
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  title={isPlaying ? 'Pause' : 'Play'}
+                  className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 text-[#0f0f0f] dark:text-[#f1f1f1]"
+                >
+                  {isPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  )}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -400,18 +472,20 @@ export function WatchView({
             </div>
 
             {/* Thin YouTube Red Progress Bar along the bottom edge */}
-            <div className="absolute inset-x-0 bottom-0 h-[2px] bg-black/10 dark:bg-white/15 pointer-events-none">
-              <div
-                className="h-full bg-[#FF0000] transition-all duration-300"
-                style={{
-                  width: `${
-                    video.isLive
-                      ? 100
-                      : Math.min(100, Math.max(0, (effectiveCurrentTime / Math.max(1, video.durationSeconds)) * 100))
-                  }%`,
-                }}
-              />
-            </div>
+            {!isMembershipLocked && (
+              <div className="absolute inset-x-0 bottom-0 h-[2px] bg-black/10 dark:bg-white/15 pointer-events-none">
+                <div
+                  className="h-full bg-[#FF0000] transition-all duration-300"
+                  style={{
+                    width: `${
+                      video.isLive
+                        ? 100
+                        : Math.min(100, Math.max(0, (effectiveCurrentTime / Math.max(1, video.durationSeconds)) * 100))
+                    }%`,
+                  }}
+                />
+              </div>
+            )}
           </>
         )}
       </div>

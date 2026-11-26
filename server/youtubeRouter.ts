@@ -324,14 +324,32 @@ async function fetchChannelUploadsPublic(
   }
 }
 
+function detectYouTubeJoinSignal(obj: any): boolean {
+  if (!obj) return false;
+  try {
+    const raw = typeof obj === 'string' ? obj : JSON.stringify(obj);
+    return /"sponsorships-button"|"id\.sponsor_button"|"SPONSORSHIP_STAR"|"FLOW_TYPE_SPONSORSHIPS_PURCHASE"|"Join this channel|"Want to join this channel\?"/i.test(
+      raw
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function fetchChannelMembershipVideos(
   yt: Innertube,
   channel: Channel,
-  playableChannelVideos: Video[] = []
+  playableChannelVideos: Video[] = [],
+  preloadedChannelObj?: any,
+  preloadedJoinSignal?: boolean
 ): Promise<{ hasMembership: boolean; memberVideos: Video[]; channelPublicVideos: Video[] }> {
   const channelId = channel.id;
   if (!channelId || !channelId.startsWith('UC') || channelId.length < 20) {
-    return { hasMembership: false, memberVideos: [], channelPublicVideos: [] };
+    return {
+      hasMembership: Boolean(preloadedJoinSignal),
+      memberVideos: [],
+      channelPublicVideos: [],
+    };
   }
 
   let channelPublicVideos = [...playableChannelVideos].filter(
@@ -343,15 +361,16 @@ async function fetchChannelMembershipVideos(
       v.channelId === channel.id
   );
 
-  // Always load the creator's own public uploads if we don't have enough from the caller
-  if (channelPublicVideos.length < 5) {
-    const fetchedUploads = await fetchChannelUploadsPublic(yt, channel);
-    for (const up of fetchedUploads) {
-      if (!channelPublicVideos.some((v) => v.id === up.id)) {
-        channelPublicVideos.push(up);
+  const ensurePublicUploadsIfNeeded = async () => {
+    if (channelPublicVideos.length < 5) {
+      const fetchedUploads = await fetchChannelUploadsPublic(yt, channel);
+      for (const up of fetchedUploads) {
+        if (!channelPublicVideos.some((v) => v.id === up.id)) {
+          channelPublicVideos.push(up);
+        }
       }
     }
-  }
+  };
 
   const attachPlayableIds = (list: Video[]): Video[] =>
     list.map((mv, idx) => {
@@ -402,10 +421,24 @@ async function fetchChannelMembershipVideos(
       };
     });
 
+  const preloadedHasJoin = Boolean(
+    preloadedJoinSignal ||
+      (preloadedChannelObj &&
+        (detectYouTubeJoinSignal(preloadedChannelObj.header) ||
+          detectYouTubeJoinSignal(preloadedChannelObj.page)))
+  );
+
   const cached = channelMembershipCache.get(channelId);
   if (cached && Date.now() < cached.expiresAt) {
+    const resolvedHasMembership = Boolean(cached.hasMembership || preloadedHasJoin);
+    if (resolvedHasMembership && !cached.hasMembership) {
+      cached.hasMembership = true;
+    }
+    if (cached.memberVideos.length > 0) {
+      await ensurePublicUploadsIfNeeded();
+    }
     return {
-      hasMembership: cached.hasMembership,
+      hasMembership: resolvedHasMembership,
       memberVideos: attachPlayableIds(cached.memberVideos),
       channelPublicVideos,
     };
@@ -413,40 +446,68 @@ async function fetchChannelMembershipVideos(
 
   try {
     const uumoPlaylistId = `UUMO${channelId.slice(2)}`;
-    const uumoPl = await withTimeout(yt.getPlaylist(uumoPlaylistId), 3200, 'channel:uumo');
-    const rawItems = (uumoPl as any)?.items || (uumoPl as any)?.videos || [];
+    const [uumoSettled, chSettled] = await Promise.allSettled([
+      withTimeout(yt.getPlaylist(uumoPlaylistId), 3200, 'channel:uumo'),
+      !preloadedChannelObj && !preloadedHasJoin
+        ? withTimeout(yt.getChannel(channelId), 3200, 'channel:joinCheck')
+        : Promise.resolve(preloadedChannelObj || null),
+    ]);
+
     const memberVideos: Video[] = [];
     const enrichedChannel: Channel = { ...channel, hasMembership: true };
 
-    for (const rawItem of rawItems.slice(0, 40)) {
-      const mapped = mapInnertubeVideoNode(rawItem, {
-        channel: enrichedChannel,
-        category: 'Members only',
-        forceMembersOnly: true,
-      });
-      if (mapped && !memberVideos.some((v) => v.id === mapped.video.id)) {
-        memberVideos.push(mapped.video);
+    if (uumoSettled.status === 'fulfilled' && uumoSettled.value) {
+      const rawItems = (uumoSettled.value as any)?.items || (uumoSettled.value as any)?.videos || [];
+      for (const rawItem of rawItems.slice(0, 40)) {
+        const mapped = mapInnertubeVideoNode(rawItem, {
+          channel: enrichedChannel,
+          category: 'Members only',
+          forceMembersOnly: true,
+        });
+        if (mapped && !memberVideos.some((v) => v.id === mapped.video.id)) {
+          memberVideos.push(mapped.video);
+        }
       }
     }
 
-    const hasMembership = memberVideos.length > 0;
-    channelMembershipCache.set(channelId, {
-      hasMembership,
-      memberVideos,
-      expiresAt: Date.now() + CACHE_TTL_MS,
-    });
+    const fetchedChObj = chSettled.status === 'fulfilled' ? chSettled.value : null;
+    const headerHasJoin = Boolean(
+      preloadedHasJoin ||
+        (fetchedChObj &&
+          (detectYouTubeJoinSignal(fetchedChObj.header) ||
+            detectYouTubeJoinSignal(fetchedChObj.page)))
+    );
+
+    const hasMembership = Boolean(headerHasJoin || memberVideos.length > 0);
+    const anyCheckSucceeded =
+      uumoSettled.status === 'fulfilled' ||
+      chSettled.status === 'fulfilled' ||
+      Boolean(preloadedChannelObj) ||
+      Boolean(preloadedHasJoin);
+
+    if (hasMembership || anyCheckSucceeded) {
+      channelMembershipCache.set(channelId, {
+        hasMembership,
+        memberVideos,
+        expiresAt: Date.now() + CACHE_TTL_MS,
+      });
+    }
+
+    if (memberVideos.length > 0) {
+      await ensurePublicUploadsIfNeeded();
+    }
+
     return {
       hasMembership,
       memberVideos: attachPlayableIds(memberVideos),
       channelPublicVideos,
     };
   } catch {
-    channelMembershipCache.set(channelId, {
-      hasMembership: false,
+    return {
+      hasMembership: preloadedHasJoin,
       memberVideos: [],
-      expiresAt: Date.now() + CACHE_TTL_MS,
-    });
-    return { hasMembership: false, memberVideos: [], channelPublicVideos };
+      channelPublicVideos,
+    };
   }
 }
 
@@ -902,7 +963,7 @@ youtubeRouter.get('/video/:id', async (req, res) => {
     return;
   }
 
-  const cacheKey = `video:v2:${videoId}`;
+  const cacheKey = `video:v3:${videoId}`;
   const cached = getCached<any>(cacheKey);
   if (cached) {
     setEdgeCacheHeaders(res, 300);
@@ -1109,16 +1170,31 @@ youtubeRouter.get('/video/:id', async (req, res) => {
       }
     }
 
+    const videoPageHasJoinButton = detectYouTubeJoinSignal((info as any)?.page);
+    if (!channel.id.startsWith('UC') && ownerName && ownerName !== 'YouTube Creator') {
+      try {
+        const resolved = await resolveCanonicalChannelId(yt, channel.id, ownerName);
+        if (resolved.channelId.startsWith('UC')) {
+          channel.id = resolved.channelId;
+          video.channelId = resolved.channelId;
+        }
+      } catch {
+        // Keep existing channel.id
+      }
+    }
+
     const [liveChatMessages, membershipData] = await Promise.all([
       isLive ? collectRealLiveChat(info, 10, 450) : Promise.resolve([]),
       fetchChannelMembershipVideos(
         yt,
         channel,
-        relatedVideos.filter((rv) => !rv.isMembersOnly)
+        relatedVideos.filter((rv) => !rv.isMembersOnly),
+        undefined,
+        videoPageHasJoinButton
       ),
     ]);
 
-    channel.hasMembership = membershipData.hasMembership;
+    channel.hasMembership = Boolean(videoPageHasJoinButton || membershipData.hasMembership);
 
     const playabilityStatus = (info as any)?.playability_status?.status;
     const offerId = (info as any)?.playability_status?.error_screen?.offer_id;
@@ -1348,7 +1424,7 @@ youtubeRouter.get('/channel/:id', async (req, res) => {
     return;
   }
 
-  const cacheKey = `channel:v2:${rawChannelId}`;
+  const cacheKey = `channel:v3:${rawChannelId}`;
   const cached = getCached<any>(cacheKey);
   if (cached) {
     setEdgeCacheHeaders(res, 300);
@@ -1580,10 +1656,16 @@ youtubeRouter.get('/channel/:id', async (req, res) => {
     const membershipData = await fetchChannelMembershipVideos(
       yt,
       channel,
-      videos.filter((v) => !v.isMembersOnly)
+      videos.filter((v) => !v.isMembersOnly),
+      ch
     );
-    channel.hasMembership =
-      membershipData.hasMembership || videos.some((v) => Boolean(v.isMembersOnly));
+    channel.hasMembership = Boolean(
+      detectYouTubeJoinSignal(ch.header) ||
+        detectYouTubeJoinSignal((ch as any).page) ||
+        membershipData.hasMembership ||
+        videos.some((v) => Boolean(v.isMembersOnly)) ||
+        liveVideos.some((v) => Boolean(v.isMembersOnly))
+    );
 
     const payload = {
       channel,
@@ -1597,7 +1679,7 @@ youtubeRouter.get('/channel/:id', async (req, res) => {
     };
     setCached(cacheKey, payload);
     if (channelId !== rawChannelId) {
-      setCached(`channel:v2:${channelId}`, payload);
+      setCached(`channel:v3:${channelId}`, payload);
     }
     setEdgeCacheHeaders(res, 300);
     res.json(payload);

@@ -399,6 +399,23 @@ export default function App() {
     }
     if (data.channel) {
       setApiChannels((prev) => mergeById([data.channel], prev));
+      if (data.channel.hasMembership) {
+        setState((prev) => {
+          const chId = data.channel.id;
+          if (!prev.subscribedChannelsMap[chId]) return prev;
+          return {
+            ...prev,
+            subscribedChannelsMap: {
+              ...prev.subscribedChannelsMap,
+              [chId]: {
+                ...prev.subscribedChannelsMap[chId],
+                ...data.channel,
+                hasMembership: true,
+              },
+            },
+          };
+        });
+      }
     }
     if (Array.isArray(data.memberVideos) && data.memberVideos.length > 0) {
       setApiVideos((prev) => mergeById(data.memberVideos, prev));
@@ -876,7 +893,25 @@ export default function App() {
           }
 
           if (data.channel) {
-            setApiChannels((prev) => mergeById([data!.channel!], prev));
+            const incomingChannels =
+              canonicalId !== channelId
+                ? [data.channel, { ...data.channel, id: channelId }]
+                : [data.channel];
+            setApiChannels((prev) => mergeById(incomingChannels, prev));
+            if (data.channel.hasMembership) {
+              setState((prev) => {
+                const hasSub = prev.subscribedChannelsMap[canonicalId] || prev.subscribedChannelsMap[channelId];
+                if (!hasSub) return prev;
+                const nextSubMap = { ...prev.subscribedChannelsMap };
+                if (nextSubMap[canonicalId]) {
+                  nextSubMap[canonicalId] = { ...nextSubMap[canonicalId], ...data.channel, hasMembership: true };
+                }
+                if (nextSubMap[channelId]) {
+                  nextSubMap[channelId] = { ...nextSubMap[channelId], ...data.channel, id: channelId, hasMembership: true };
+                }
+                return { ...prev, subscribedChannelsMap: nextSubMap };
+              });
+            }
           }
           if (Array.isArray(data.videos)) {
             setApiVideos((prev) => mergeById(data!.videos!, prev));
@@ -1496,8 +1531,21 @@ export default function App() {
   };
 
   const currentWatchVideo = allVideos.find((v) => v.id === activeVideoId) || allVideos[0] || null;
-  const currentWatchChannel = currentWatchVideo
-    ? allChannels.find((c) => c.id === currentWatchVideo.channelId) ||
+  const rawWatchChannel = currentWatchVideo
+    ? (currentWatchVideo.channelName
+        ? allChannels.find(
+            (c) =>
+              c.id === currentWatchVideo.channelId &&
+              Boolean(c.hasMembership)
+          ) ||
+          allChannels.find(
+            (c) =>
+              c.id.startsWith('UC') &&
+              c.name.toLowerCase() === currentWatchVideo.channelName!.toLowerCase() &&
+              Boolean(c.hasMembership)
+          )
+        : undefined) ||
+      allChannels.find((c) => c.id === currentWatchVideo.channelId) ||
       (currentWatchVideo.channelName
         ? allChannels.find(
             (c) =>
@@ -1522,12 +1570,44 @@ export default function App() {
       }
     : LOCAL_UPLOAD_CHANNEL;
 
-  const currentProfileChannel =
+  const watchChannelHasMembership = Boolean(
+    rawWatchChannel.hasMembership ||
+      (channelMemberVideosMap[rawWatchChannel.id]?.length || 0) > 0 ||
+      allChannels.some(
+        (c) =>
+          (c.id === rawWatchChannel.id ||
+            (rawWatchChannel.name &&
+              c.name.toLowerCase() === rawWatchChannel.name.toLowerCase())) &&
+          Boolean(c.hasMembership)
+      )
+  );
+  const currentWatchChannel: Channel = {
+    ...rawWatchChannel,
+    hasMembership: watchChannelHasMembership,
+  };
+
+  const rawProfileChannel =
     allChannels.find((c) => c.id === activeChannelId) ||
     state.subscribedChannelsMap[activeChannelId] ||
     state.joinedChannelsMap[activeChannelId] ||
     (activeChannelId ? resolveChannelMetadata(activeChannelId) : allChannels[0]) ||
     LOCAL_UPLOAD_CHANNEL;
+
+  const profileChannelHasMembership = Boolean(
+    rawProfileChannel.hasMembership ||
+      (channelMemberVideosMap[rawProfileChannel.id]?.length || 0) > 0 ||
+      allChannels.some(
+        (c) =>
+          (c.id === rawProfileChannel.id ||
+            (rawProfileChannel.name &&
+              c.name.toLowerCase() === rawProfileChannel.name.toLowerCase())) &&
+          Boolean(c.hasMembership)
+      )
+  );
+  const currentProfileChannel: Channel = {
+    ...rawProfileChannel,
+    hasMembership: profileChannelHasMembership,
+  };
   const currentMembershipCreatorChannel =
     allChannels.find((c) => c.id === activeMembershipCreatorId) ||
     state.joinedChannelsMap[activeMembershipCreatorId] ||
