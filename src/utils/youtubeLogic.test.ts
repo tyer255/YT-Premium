@@ -36,6 +36,15 @@ import {
   sortSubscribedCreatorsByLatestUpload,
   deduplicateChannelsList,
   buildSubscriptionFeedVideos,
+  estimateImageUrlResolution,
+  pickBestMediaImageUrl,
+  extractChannelHeaderDetails,
+  mergeChannelRecord,
+  readPersistedPlayerPreferences,
+  savePersistedPlayerPreferences,
+  resolvePreferredQualityCode,
+  resolveDoubleTapZone,
+  computeRelativeSeekTime,
 } from './youtubeLogic';
 import type { Channel, CommentItem, Video } from '../types/youtube';
 
@@ -740,4 +749,278 @@ test('parses YouTube relative published dates deterministically and prioritizes 
 
   assert.equal(getBackLabelForView('membership_creator'), 'Back to Memberships');
 });
+
+test('selects highest-resolution official channel avatar and banner URLs and extracts complete channel header details', () => {
+  assert.equal(
+    estimateImageUrlResolution('https://yt3.googleusercontent.com/abc=s900-c-k-c0x00ffffff-no-rj'),
+    900
+  );
+  assert.equal(
+    estimateImageUrlResolution('https://yt3.googleusercontent.com/abc=s68-c-k-c0x00ffffff-no-rj'),
+    68
+  );
+
+  const bestAvatar = pickBestMediaImageUrl(
+    [{ url: '//yt3.googleusercontent.com/low=s68-c-k-c0x00ffffff-no-rj', width: 68 }],
+    [
+      { url: 'https://yt3.googleusercontent.com/mid=s176-c-k-c0x00ffffff-no-rj', width: 176 },
+      { url: 'https://yt3.googleusercontent.com/hi=s900-c-k-c0x00ffffff-no-rj', width: 900 },
+    ]
+  );
+  assert.equal(bestAvatar, 'https://yt3.googleusercontent.com/hi=s900-c-k-c0x00ffffff-no-rj');
+
+  const bestBanner = pickBestMediaImageUrl(
+    [
+      { url: '//yt3.googleusercontent.com/banner=w1060-fcrop64=1', width: 1060 },
+      { url: '//yt3.googleusercontent.com/banner=w2560-fcrop64=1', width: 2560 },
+    ]
+  );
+  assert.equal(bestBanner, 'https://yt3.googleusercontent.com/banner=w2560-fcrop64=1');
+
+  const mockInnertubeChannel = {
+    metadata: {
+      title: 'CarryMinati',
+      description: 'Official CarryMinati channel.',
+      vanity_channel_url: 'http://www.youtube.com/@CarryMinati',
+      avatar: [{ url: 'https://yt3.googleusercontent.com/carry=s900-c-k-c0x00ffffff-no-rj', width: 900 }],
+    },
+    header: {
+      content: {
+        title: { dynamic_text_view: { text: { text: 'CarryMinati' }, attachment: 'CHECK_CIRCLE_FILLED' } },
+        banner: {
+          image: [
+            { url: 'https://yt3.googleusercontent.com/banner=w1060', width: 1060 },
+            { url: 'https://yt3.googleusercontent.com/banner=w2560', width: 2560 },
+          ],
+        },
+        metadata: {
+          metadata_rows: [
+            { metadata_parts: [{ text: { text: '@CarryMinati' } }] },
+            {
+              metadata_parts: [
+                { text: { text: '45.8M subscribers' } },
+                { text: { text: '216 videos' } },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  };
+
+  const extracted = extractChannelHeaderDetails(mockInnertubeChannel);
+  assert.equal(extracted.name, 'CarryMinati');
+  assert.equal(extracted.handle, '@CarryMinati');
+  assert.equal(extracted.subscribers, 45800000);
+  assert.equal(extracted.videoCountText, '216 videos');
+  assert.equal(extracted.avatarUrl, 'https://yt3.googleusercontent.com/carry=s900-c-k-c0x00ffffff-no-rj');
+  assert.equal(extracted.bannerUrl, 'https://yt3.googleusercontent.com/banner=w2560');
+  assert.equal(extracted.verified, true);
+});
+
+test('mergeChannelRecord and deduplicateChannelsList preserve official high-res logo, banner, and live subscriber count against stub nodes', () => {
+  const officialChannel: Channel = {
+    id: 'UCj22tfcQrWG7EMEKS0qLeEg',
+    name: 'CarryMinati',
+    handle: '@CarryMinati',
+    verified: true,
+    subscribers: 45800000,
+    avatarUrl: 'https://yt3.googleusercontent.com/carry=s900-c-k-c0x00ffffff-no-rj',
+    bannerUrl: 'https://yt3.googleusercontent.com/banner=w2560',
+    avatarBg: '#18181b',
+    avatarText: 'CA',
+    avatarAccent: '#ef4444',
+    bannerGradient: 'from-zinc-900 to-black',
+    description: 'Official CarryMinati channel.',
+    joinedDate: 'Joined Oct 30, 2014',
+    totalViews: '4.1B views',
+    videoCountText: '216 videos',
+  };
+
+  const stubFromVideoCard: Channel = {
+    id: 'UCj22tfcQrWG7EMEKS0qLeEg',
+    name: 'CarryMinati',
+    handle: '@channel',
+    verified: false,
+    subscribers: 0,
+    avatarUrl: 'https://yt3.googleusercontent.com/carry=s68-c-k-c0x00ffffff-no-rj',
+    avatarBg: '#18181b',
+    avatarText: 'CA',
+    avatarAccent: '#ef4444',
+    bannerGradient: 'from-zinc-900 to-black',
+    description: '',
+    joinedDate: 'YouTube Channel',
+    totalViews: '',
+  };
+
+  // Stub arriving AFTER official channel must NOT wipe banner, subscribers, videoCountText, or downgrade avatar to s68
+  const merged = mergeChannelRecord(officialChannel, stubFromVideoCard);
+  assert.equal(merged.subscribers, 45800000);
+  assert.equal(merged.avatarUrl, 'https://yt3.googleusercontent.com/carry=s900-c-k-c0x00ffffff-no-rj');
+  assert.equal(merged.bannerUrl, 'https://yt3.googleusercontent.com/banner=w2560');
+  assert.equal(merged.handle, '@CarryMinati');
+  assert.equal(merged.videoCountText, '216 videos');
+  assert.equal(merged.verified, true);
+
+  // Fresh higher-res official update DOES upgrade stale cached channel
+  const updatedOfficial: Channel = {
+    ...officialChannel,
+    subscribers: 46100000,
+    avatarUrl: 'https://yt3.googleusercontent.com/new-logo=s900-c-k-c0x00ffffff-no-rj',
+    bannerUrl: 'https://yt3.googleusercontent.com/new-banner=w2560',
+  };
+  const upgraded = deduplicateChannelsList([officialChannel, updatedOfficial]);
+  assert.equal(upgraded.length, 1);
+  assert.equal(upgraded[0].subscribers, 46100000);
+  assert.equal(upgraded[0].avatarUrl, 'https://yt3.googleusercontent.com/new-logo=s900-c-k-c0x00ffffff-no-rj');
+  assert.equal(upgraded[0].bannerUrl, 'https://yt3.googleusercontent.com/new-banner=w2560');
+});
+
+test('extracts real creator name, official avatar, channelId, views, and duration from watch_next_feed LockupView nodes even with New overlay badges', () => {
+  const watchNextLockup = {
+    type: 'LockupView',
+    content_id: 'IQmKWzEn3vg',
+    content_image: {
+      image: [{ url: 'https://i.ytimg.com/vi/IQmKWzEn3vg/hqdefault.jpg', width: 336, height: 188 }],
+      overlays: [
+        {
+          type: 'ThumbnailBottomOverlayView',
+          badges: [{ type: 'ThumbnailBadgeView', text: '2:54:14' }],
+        },
+        {
+          type: 'ThumbnailOverlayBadgeView',
+          badges: [{ type: 'ThumbnailBadgeView', text: 'New' }],
+        },
+      ],
+    },
+    metadata: {
+      title: { text: 'CAN WE DO IT SILENTLY.. | GTA VI' },
+      image: {
+        type: 'DecoratedAvatarView',
+        a11y_label: 'Go to channel CarryisLive',
+        avatar: {
+          image: [
+            {
+              url: 'https://yt3.ggpht.com/carryislive-avatar=s68-c-k-c0x00ffffff-no-rj',
+              width: 68,
+              height: 68,
+            },
+          ],
+        },
+        renderer_context: {
+          command_context: {
+            on_tap: {
+              payload: {
+                browseId: 'UC0IWRLai-BAwci_e9MylNGw',
+                canonicalBaseUrl: '/@CarryisLive',
+              },
+            },
+          },
+        },
+      },
+      metadata: {
+        metadata_rows: [
+          {
+            metadata_parts: [{ text: { text: 'CarryisLive' } }],
+          },
+          {
+            metadata_parts: [
+              { text: { text: '808K' } },
+              { text: { text: 'Streamed 2d ago' } },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const mapped = mapInnertubeVideoNode(watchNextLockup);
+  assert.ok(mapped);
+  assert.equal(mapped.video.id, 'IQmKWzEn3vg');
+  assert.equal(mapped.video.channelId, 'UC0IWRLai-BAwci_e9MylNGw');
+  assert.equal(mapped.video.channelName, 'CarryisLive');
+  assert.equal(
+    mapped.video.channelAvatar,
+    'https://yt3.ggpht.com/carryislive-avatar=s68-c-k-c0x00ffffff-no-rj'
+  );
+  assert.equal(mapped.video.durationSeconds, 10454);
+  assert.equal(mapped.video.views, 808000);
+  assert.equal(mapped.video.uploadedAt, 'Streamed 2d ago');
+  assert.equal(mapped.channel.id, 'UC0IWRLai-BAwci_e9MylNGw');
+  assert.equal(mapped.channel.name, 'CarryisLive');
+  assert.equal(mapped.channel.handle, '@CarryisLive');
+  assert.equal(
+    mapped.channel.avatarUrl,
+    'https://yt3.ggpht.com/carryislive-avatar=s68-c-k-c0x00ffffff-no-rj'
+  );
+});
+
+test('persists subtitle and quality preferences across videos and resolves closest available quality cleanly', () => {
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+  };
+
+  // Defaults to subtitles off & fast ABR auto quality
+  assert.deepEqual(readPersistedPlayerPreferences(mockStorage), {
+    subtitlesEnabled: false,
+    qualityMode: 'auto',
+  });
+
+  // Turning subtitles ON and setting quality to 720p persists both independently
+  savePersistedPlayerPreferences({ subtitlesEnabled: true }, mockStorage);
+  assert.deepEqual(readPersistedPlayerPreferences(mockStorage), {
+    subtitlesEnabled: true,
+    qualityMode: 'auto',
+  });
+
+  savePersistedPlayerPreferences({ qualityMode: 'hd720' }, mockStorage);
+  assert.deepEqual(readPersistedPlayerPreferences(mockStorage), {
+    subtitlesEnabled: true,
+    qualityMode: 'hd720',
+  });
+
+  // Turning subtitles OFF keeps 720p intact
+  savePersistedPlayerPreferences({ subtitlesEnabled: false }, mockStorage);
+  assert.deepEqual(readPersistedPlayerPreferences(mockStorage), {
+    subtitlesEnabled: false,
+    qualityMode: 'hd720',
+  });
+
+  // Exact quality match stays 720p on every video that offers it
+  assert.equal(
+    resolvePreferredQualityCode('hd720', ['hd2160', 'hd1080', 'hd720', 'large', 'medium']),
+    'hd720'
+  );
+  // If user prefers 4K (hd2160) and next video only offers up to 1080p, gracefully picks closest lower (hd1080)
+  assert.equal(
+    resolvePreferredQualityCode('hd2160', ['hd1080', 'hd720', 'large']),
+    'hd1080'
+  );
+  // Auto mode reflects live ABR quality when reported
+  assert.equal(
+    resolvePreferredQualityCode('auto', ['hd1080', 'hd720', 'large'], 'hd720'),
+    'hd720'
+  );
+});
+
+test('resolves YouTube double-tap zones and clamps +/-10s relative seeks accurately', () => {
+  // Player width 1000 starting at x=100 -> left < 480, center 480..720, right > 720
+  assert.equal(resolveDoubleTapZone(200, 100, 1000), 'left');
+  assert.equal(resolveDoubleTapZone(600, 100, 1000), 'center');
+  assert.equal(resolveDoubleTapZone(950, 100, 1000), 'right');
+
+  // 45-minute video (2700s): double-tap right at 22:00 (1320s) -> 22:10 (1330s)
+  assert.equal(computeRelativeSeekTime(1320, 10, 2700), 1330);
+  // Double-tap left near start clamps cleanly to 0
+  assert.equal(computeRelativeSeekTime(4, -10, 2700), 0);
+  // Double-tap right near end clamps cleanly to video duration
+  assert.equal(computeRelativeSeekTime(2695, 10, 2700), 2700);
+});
+
+
+
 

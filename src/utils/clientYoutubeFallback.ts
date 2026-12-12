@@ -7,7 +7,7 @@ import {
   mapPipedSearchItems,
   normalizeMediaUrl,
   type MapVideoOptions,
-} from './youtubeLogic';
+} from './youtubeLogic.ts';
 import type { Channel, ChannelPlaylist, ShortItem, Video } from '../types/youtube';
 
 const PIPED_INSTANCES = [

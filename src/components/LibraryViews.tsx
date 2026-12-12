@@ -1153,6 +1153,8 @@ export function SearchView({
   matchedChannels = [],
   subscribedChannelIds = [],
   onToggleSubscribe,
+  joinedChannelIds = [],
+  onOpenMembership,
   isSearching = false,
   onBack,
   backLabel = 'Back to Home',
@@ -1165,6 +1167,8 @@ export function SearchView({
   matchedChannels?: Channel[];
   subscribedChannelIds?: string[];
   onToggleSubscribe?: (channelId: string) => void;
+  joinedChannelIds?: string[];
+  onOpenMembership?: (channelId: string) => void;
   isSearching?: boolean;
   onBack?: () => void;
   backLabel?: string;
@@ -1313,7 +1317,15 @@ export function SearchView({
               className="divide-y divide-black/10 dark:divide-white/10 border-b border-black/10 dark:border-white/10 pb-2"
             >
               {visibleChannels.map((ch) => {
+                const enrichedCh =
+                  channels.find(
+                    (c) =>
+                      c.id === ch.id ||
+                      (c.id.startsWith('UC') && c.name.toLowerCase() === ch.name.toLowerCase())
+                  ) || ch;
+                const hasRealMembership = Boolean(ch.hasMembership || enrichedCh.hasMembership);
                 const isSub = subscribedChannelIds.includes(ch.id);
+                const isMember = joinedChannelIds.includes(ch.id);
                 return (
                   <div
                     key={ch.id}
@@ -1330,7 +1342,7 @@ export function SearchView({
                     className="py-4 px-2 sm:px-4 rounded-2xl hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors flex flex-col sm:flex-row items-center gap-4 sm:gap-6 cursor-pointer"
                   >
                     <div className="w-24 sm:w-[360px] flex items-center justify-center shrink-0">
-                      <ChannelAvatar channel={ch} size="xl" className="!w-24 !h-24 sm:!w-32 sm:!h-32" />
+                      <ChannelAvatar channel={enrichedCh} size="xl" className="!w-24 !h-24 sm:!w-32 sm:!h-32" />
                     </div>
 
                     <div className="flex-1 min-w-0 text-center sm:text-left">
@@ -1339,9 +1351,9 @@ export function SearchView({
                           data-testid="search-channel-name"
                           className="text-lg sm:text-xl font-bold text-[#0f0f0f] dark:text-[#f1f1f1] truncate"
                         >
-                          {ch.name}
+                          {enrichedCh.name}
                         </h2>
-                        {ch.verified && (
+                        {enrichedCh.verified && (
                           <VerifiedBadgeIcon className="w-4 h-4 text-[#606060] dark:text-[#aaa] shrink-0" />
                         )}
                       </div>
@@ -1350,11 +1362,11 @@ export function SearchView({
                         data-testid="search-channel-meta"
                         className="mt-1 text-xs sm:text-sm text-[#606060] dark:text-[#aaa] tabular-nums"
                       >
-                        <span>{ch.handle}</span>
-                        {ch.subscribers > 0 && (
+                        <span>{enrichedCh.handle}</span>
+                        {enrichedCh.subscribers > 0 && (
                           <>
                             <span> · </span>
-                            <span>{formatSubscribers(ch.subscribers)}</span>
+                            <span>{formatSubscribers(enrichedCh.subscribers)}</span>
                           </>
                         )}
                         {ch.videoCountText && (
@@ -1373,6 +1385,21 @@ export function SearchView({
                     </div>
 
                     <div className="shrink-0 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                      {onOpenMembership && (hasRealMembership || isMember) && (
+                        <button
+                          type="button"
+                          data-testid="search-channel-join-btn"
+                          onClick={() => onOpenMembership(ch.id)}
+                          className={`h-9 px-4 rounded-full text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all ${
+                            isMember
+                              ? 'bg-[#107516]/12 dark:bg-[#2ba640]/18 text-[#107516] dark:text-[#2ba640] border border-[#107516]/30 dark:border-[#2ba640]/35 font-semibold'
+                              : 'yt-liquid-glass-pill text-[#0f0f0f] dark:text-[#f1f1f1]'
+                          }`}
+                        >
+                          {isMember && <YouTubeMemberStarIcon className="w-3.5 h-3.5 shrink-0" />}
+                          <span>{isMember ? 'Joined' : 'Join'}</span>
+                        </button>
+                      )}
                       {onToggleSubscribe && (
                         <SubscribeButton
                           channelId={ch.id}
@@ -1438,14 +1465,27 @@ export function SearchView({
 export function ChannelView({
   channel,
   videos,
+  latestVideos,
   shorts,
+  latestShorts,
   liveVideos = [],
   memberVideos = [],
   playlists = [],
+  videoSort: controlledVideoSort,
+  shortSort: controlledShortSort,
+  onChangeVideoSort,
+  onChangeShortSort,
   hasMoreVideos = false,
+  hasMoreShorts = false,
+  hasMoreLatestVideos,
+  hasMoreLatestShorts,
   isLoadingChannel = false,
+  isLoadingVideosSort = false,
+  isLoadingShortsSort = false,
   isLoadingMoreVideos = false,
+  isLoadingMoreShorts = false,
   onLoadMoreVideos,
+  onLoadMoreShorts,
   isSubscribed,
   notificationPref = 'personalized',
   onToggleSubscribe,
@@ -1461,14 +1501,27 @@ export function ChannelView({
 }: {
   channel: Channel;
   videos: Video[];
+  latestVideos?: Video[];
   shorts: ShortItem[];
+  latestShorts?: ShortItem[];
   liveVideos?: Video[];
   memberVideos?: Video[];
   playlists?: ChannelPlaylist[];
+  videoSort?: 'Latest' | 'Popular' | 'Oldest';
+  shortSort?: 'Latest' | 'Popular' | 'Oldest';
+  onChangeVideoSort?: (sort: 'Latest' | 'Popular' | 'Oldest') => void;
+  onChangeShortSort?: (sort: 'Latest' | 'Popular' | 'Oldest') => void;
   hasMoreVideos?: boolean;
+  hasMoreShorts?: boolean;
+  hasMoreLatestVideos?: boolean;
+  hasMoreLatestShorts?: boolean;
   isLoadingChannel?: boolean;
+  isLoadingVideosSort?: boolean;
+  isLoadingShortsSort?: boolean;
   isLoadingMoreVideos?: boolean;
+  isLoadingMoreShorts?: boolean;
   onLoadMoreVideos?: () => void;
+  onLoadMoreShorts?: () => void;
   isSubscribed: boolean;
   notificationPref?: SubscriptionNotificationPref;
   onToggleSubscribe: (channelId: string) => void;
@@ -1483,50 +1536,67 @@ export function ChannelView({
   handlers: SharedCardHandlers;
 }) {
   const [tab, setTab] = useState<'Home' | 'Videos' | 'Shorts' | 'Live' | 'Membership' | 'Playlists' | 'About'>('Home');
-  const [videoSort, setVideoSort] = useState<'Latest' | 'Popular' | 'Oldest'>('Latest');
+  const [localVideoSort, setLocalVideoSort] = useState<'Latest' | 'Popular' | 'Oldest'>('Latest');
+  const [localShortSort, setLocalShortSort] = useState<'Latest' | 'Popular' | 'Oldest'>('Latest');
   const [bannerError, setBannerError] = useState(false);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreShortsSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const videoSort = controlledVideoSort ?? localVideoSort;
+  const shortSort = controlledShortSort ?? localShortSort;
+
+  const handleSelectVideoSort = (sortMode: 'Latest' | 'Popular' | 'Oldest') => {
+    setLocalVideoSort(sortMode);
+    onChangeVideoSort?.(sortMode);
+  };
+
+  const handleSelectShortSort = (sortMode: 'Latest' | 'Popular' | 'Oldest') => {
+    setLocalShortSort(sortMode);
+    onChangeShortSort?.(sortMode);
+  };
 
   useEffect(() => {
     setTab('Home');
-    setVideoSort('Latest');
+    setLocalVideoSort('Latest');
+    setLocalShortSort('Latest');
     setBannerError(false);
   }, [channel.id]);
 
-  // Filter videos and shorts belonging to this channel (by ID or exact name match during canonical ID resolution)
-  const chVideos = videos.filter(
-    (v) =>
-      v.channelId === channel.id ||
-      (channel.name &&
-        v.channelName &&
-        v.channelName.toLowerCase() === channel.name.toLowerCase())
-  );
+  useEffect(() => {
+    setBannerError(false);
+  }, [channel.bannerUrl]);
 
-  const chShorts = shorts.filter(
-    (s) =>
-      s.channelId === channel.id ||
-      (channel.name &&
-        s.channelName &&
-        s.channelName.toLowerCase() === channel.name.toLowerCase())
-  );
+  const matchesChannel = (item: { channelId: string; channelName?: string }) =>
+    item.channelId === channel.id ||
+    (channel.name &&
+      item.channelName &&
+      item.channelName.toLowerCase() === channel.name.toLowerCase());
+
+  // Active-sort videos & shorts for Videos/Shorts tabs, plus latest lists for Home preview
+  const chVideos = videos.filter(matchesChannel);
+  const homeVideos = (latestVideos ?? videos).filter(matchesChannel);
+  const chShorts = shorts.filter(matchesChannel);
+  const homeShorts = (latestShorts ?? shorts).filter(matchesChannel);
+  const homeHasMoreVideos = hasMoreLatestVideos ?? hasMoreVideos;
+  const homeHasMoreShorts = hasMoreLatestShorts ?? hasMoreShorts;
 
   // Genuine members-only videos from the creator's UUMO playlist or official Members-only badge
   const chMemberVideos =
     memberVideos.length > 0
       ? memberVideos
-      : chVideos.filter((v) => Boolean(v.isMembersOnly));
+      : homeVideos.filter((v) => Boolean(v.isMembersOnly));
   const hasChannelMembership = Boolean(channel.hasMembership || chMemberVideos.length > 0);
   const channelTabs: Array<'Home' | 'Videos' | 'Shorts' | 'Live' | 'Membership' | 'Playlists' | 'About'> =
     hasChannelMembership
       ? ['Home', 'Videos', 'Shorts', 'Live', 'Membership', 'Playlists', 'About']
       : ['Home', 'Videos', 'Shorts', 'Live', 'Playlists', 'About'];
 
-  // Combine dedicated live stream tab items with any live/past-live/upcoming videos in chVideos
+  // Combine dedicated live stream tab items with any live/past-live/upcoming videos in homeVideos
   const combinedLiveMap = new Map<string, Video>();
   for (const lv of liveVideos) {
     combinedLiveMap.set(lv.id, lv);
   }
-  for (const v of chVideos) {
+  for (const v of homeVideos) {
     if (v.isLive || v.isPastLive || v.isUpcoming) {
       if (!combinedLiveMap.has(v.id)) {
         combinedLiveMap.set(v.id, v);
@@ -1535,17 +1605,19 @@ export function ChannelView({
   }
   const chLive = Array.from(combinedLiveMap.values());
 
-  // Sort channel videos for the Videos tab while preserving chronological order on Latest
+  // When server-backed onChangeVideoSort is wired, preserve exact YouTube API sort order (Latest / Popular / Oldest)
   const sortedChVideos = [...chVideos];
-  if (videoSort === 'Popular') {
-    sortedChVideos.sort((a, b) => b.views - a.views);
-  } else if (videoSort === 'Oldest') {
-    sortedChVideos.reverse();
+  if (!onChangeVideoSort) {
+    if (videoSort === 'Popular') {
+      sortedChVideos.sort((a, b) => b.views - a.views);
+    } else if (videoSort === 'Oldest') {
+      sortedChVideos.reverse();
+    }
   }
 
-  // Infinite scroll IntersectionObserver for the Videos tab
+  // Infinite scroll IntersectionObserver for the Videos tab across all sort modes (Latest, Popular, Oldest)
   useEffect(() => {
-    if (tab !== 'Videos' || !hasMoreVideos || isLoadingMoreVideos || !onLoadMoreVideos || videoSort !== 'Latest') {
+    if (tab !== 'Videos' || !hasMoreVideos || isLoadingMoreVideos || isLoadingVideosSort || !onLoadMoreVideos) {
       return;
     }
     const node = loadMoreSentinelRef.current;
@@ -1557,14 +1629,34 @@ export function ChannelView({
           onLoadMoreVideos();
         }
       },
-      { rootMargin: '320px' }
+      { rootMargin: '500px' }
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [tab, hasMoreVideos, isLoadingMoreVideos, onLoadMoreVideos, videoSort, chVideos.length]);
+  }, [tab, hasMoreVideos, isLoadingMoreVideos, isLoadingVideosSort, onLoadMoreVideos, videoSort, sortedChVideos.length]);
+
+  // Infinite scroll IntersectionObserver for the Shorts tab across all sort modes (Latest, Popular, Oldest)
+  useEffect(() => {
+    if (tab !== 'Shorts' || !hasMoreShorts || isLoadingMoreShorts || isLoadingShortsSort || !onLoadMoreShorts) {
+      return;
+    }
+    const node = loadMoreShortsSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          onLoadMoreShorts();
+        }
+      },
+      { rootMargin: '500px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [tab, hasMoreShorts, isLoadingMoreShorts, isLoadingShortsSort, onLoadMoreShorts, shortSort, chShorts.length]);
 
   const videoCountDisplay =
-    channel.videoCountText || `${chVideos.length} ${chVideos.length === 1 ? 'video' : 'videos'}`;
+    channel.videoCountText || `${homeVideos.length} ${homeVideos.length === 1 ? 'video' : 'videos'}`;
 
   return (
     <div data-testid="channel-profile-page" className="max-w-[1380px] mx-auto px-4 sm:px-6 pb-14">
@@ -1774,13 +1866,13 @@ export function ChannelView({
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-2">
                       <h2 className="text-lg font-bold">Videos</h2>
-                      {chVideos.length > 0 && (
+                      {homeVideos.length > 0 && (
                         <span className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
-                          ({chVideos.length}{hasMoreVideos ? '+' : ''})
+                          ({homeVideos.length}{homeHasMoreVideos ? '+' : ''})
                         </span>
                       )}
                     </div>
-                    {chVideos.length > 8 && (
+                    {(homeVideos.length > 8 || homeHasMoreVideos) && (
                       <button
                         type="button"
                         onClick={() => setTab('Videos')}
@@ -1790,13 +1882,13 @@ export function ChannelView({
                       </button>
                     )}
                   </div>
-                  {chVideos.length === 0 ? (
+                  {homeVideos.length === 0 ? (
                     <p className="text-sm text-[#606060] dark:text-[#aaa]">
-                      No uploaded videos found for this channel.
+                      {isLoadingChannel ? 'Loading channel videos...' : 'No uploaded videos found for this channel.'}
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-                      {chVideos.slice(0, 8).map((v) => (
+                      {homeVideos.slice(0, 8).map((v) => (
                         <VideoCard
                           key={v.id}
                           video={v}
@@ -1818,10 +1910,15 @@ export function ChannelView({
                 </section>
 
                 {/* Shorts Shelf on Home */}
-                {chShorts.length > 0 && (
+                {homeShorts.length > 0 && (
                   <section className="pt-4 border-t border-black/10 dark:border-white/10">
                     <div className="flex items-center justify-between mb-4">
-                      <h2 className="text-lg font-bold">Shorts</h2>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-lg font-bold">Shorts</h2>
+                        <span className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
+                          ({homeShorts.length}{homeHasMoreShorts ? '+' : ''})
+                        </span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => setTab('Shorts')}
@@ -1831,7 +1928,7 @@ export function ChannelView({
                       </button>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-                      {chShorts.slice(0, 6).map((s) => (
+                      {homeShorts.slice(0, 6).map((s) => (
                         <button
                           key={s.id}
                           type="button"
@@ -1986,7 +2083,7 @@ export function ChannelView({
               </div>
             )}
 
-            {/* VIDEOS TAB (Complete library with pagination & infinite scroll) */}
+            {/* VIDEOS TAB (Complete library from start to end with server-backed Latest/Popular/Oldest & infinite scroll) */}
             {tab === 'Videos' && (
               <div data-testid="channel-videos-section">
                 <div className="flex items-center justify-between flex-wrap gap-3 mb-5">
@@ -1995,7 +2092,8 @@ export function ChannelView({
                       <button
                         key={sortMode}
                         type="button"
-                        onClick={() => setVideoSort(sortMode)}
+                        data-testid={`channel-video-sort-${sortMode.toLowerCase()}`}
+                        onClick={() => handleSelectVideoSort(sortMode)}
                         className={`h-8 px-3.5 rounded-lg text-sm font-medium transition-colors ${
                           videoSort === sortMode
                             ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
@@ -2010,12 +2108,32 @@ export function ChannelView({
                     data-testid="channel-loaded-videos-count"
                     className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums"
                   >
-                    Showing {sortedChVideos.length} uploaded {sortedChVideos.length === 1 ? 'video' : 'videos'}
-                    {hasMoreVideos ? ' · Scroll for more' : ''}
+                    {isLoadingVideosSort && sortedChVideos.length === 0
+                      ? `Loading ${videoSort.toLowerCase()} videos...`
+                      : sortedChVideos.length === 0
+                      ? '0 videos'
+                      : hasMoreVideos
+                      ? `Showing ${sortedChVideos.length} uploaded ${sortedChVideos.length === 1 ? 'video' : 'videos'} · Scroll for more`
+                      : `All ${sortedChVideos.length} uploaded ${sortedChVideos.length === 1 ? 'video' : 'videos'} loaded`}
                   </p>
                 </div>
 
-                {sortedChVideos.length === 0 ? (
+                {isLoadingVideosSort && sortedChVideos.length === 0 ? (
+                  <div
+                    data-testid="channel-videos-sort-loading"
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8"
+                  >
+                    {Array.from({ length: 8 }).map((_, idx) => (
+                      <div key={idx}>
+                        <div className="w-full aspect-video rounded-xl yt-shimmer" />
+                        <div className="mt-3 space-y-2">
+                          <div className="h-4 yt-shimmer rounded w-11/12" />
+                          <div className="h-3 yt-shimmer rounded w-2/3" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : sortedChVideos.length === 0 ? (
                   <p className="py-12 text-center text-sm text-[#606060] dark:text-[#aaa]">
                     No uploaded videos available for this channel.
                   </p>
@@ -2069,41 +2187,112 @@ export function ChannelView({
               </div>
             )}
 
-            {/* SHORTS TAB */}
+            {/* SHORTS TAB (Complete Shorts library from start to end with server-backed Latest/Popular/Oldest & infinite scroll) */}
             {tab === 'Shorts' && (
               <div data-testid="channel-shorts-section">
-                {chShorts.length === 0 ? (
-                  <p className="py-12 text-center text-sm text-[#606060] dark:text-[#aaa]">
-                    This channel has no publicly available Shorts.
-                  </p>
-                ) : (
-                  <div
-                    data-testid="channel-shorts-grid"
-                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-                  >
-                    {chShorts.map((s) => (
+                <div className="flex items-center justify-between flex-wrap gap-3 mb-5">
+                  <div className="flex items-center gap-2">
+                    {(['Latest', 'Popular', 'Oldest'] as const).map((sortMode) => (
                       <button
-                        key={s.id}
+                        key={sortMode}
                         type="button"
-                        data-testid="channel-short-card"
-                        onClick={() => onOpenShort(s.id)}
-                        className="text-left group"
+                        data-testid={`channel-short-sort-${sortMode.toLowerCase()}`}
+                        onClick={() => handleSelectShortSort(sortMode)}
+                        className={`h-8 px-3.5 rounded-lg text-sm font-medium transition-colors ${
+                          shortSort === sortMode
+                            ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                            : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                        }`}
                       >
-                        <div className="aspect-[9/16] rounded-xl overflow-hidden bg-black/15 relative">
-                          <img
-                            src={s.thumbnail}
-                            alt={s.title}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
-                          />
-                        </div>
-                        <p className="mt-2 text-sm font-semibold line-clamp-2">{s.title}</p>
-                        <p className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
-                          {formatViews(s.views)}
-                        </p>
+                        {sortMode}
                       </button>
                     ))}
                   </div>
+                  <p
+                    data-testid="channel-loaded-shorts-count"
+                    className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums"
+                  >
+                    {isLoadingShortsSort && chShorts.length === 0
+                      ? `Loading ${shortSort.toLowerCase()} Shorts...`
+                      : chShorts.length === 0
+                      ? '0 Shorts'
+                      : hasMoreShorts
+                      ? `Showing ${chShorts.length} ${chShorts.length === 1 ? 'Short' : 'Shorts'} · Scroll for more`
+                      : `All ${chShorts.length} ${chShorts.length === 1 ? 'Short' : 'Shorts'} loaded`}
+                  </p>
+                </div>
+
+                {isLoadingShortsSort && chShorts.length === 0 ? (
+                  <div
+                    data-testid="channel-shorts-sort-loading"
+                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
+                  >
+                    {Array.from({ length: 12 }).map((_, idx) => (
+                      <div key={idx}>
+                        <div className="w-full aspect-[9/16] rounded-xl yt-shimmer" />
+                        <div className="mt-2 space-y-1.5">
+                          <div className="h-3.5 yt-shimmer rounded w-11/12" />
+                          <div className="h-3 yt-shimmer rounded w-1/2" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : chShorts.length === 0 ? (
+                  <p className="py-12 text-center text-sm text-[#606060] dark:text-[#aaa]">
+                    {isLoadingChannel
+                      ? 'Loading Shorts...'
+                      : 'This channel has no publicly available Shorts.'}
+                  </p>
+                ) : (
+                  <>
+                    <div
+                      data-testid="channel-shorts-grid"
+                      className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
+                    >
+                      {chShorts.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          data-testid="channel-short-card"
+                          onClick={() => onOpenShort(s.id)}
+                          className="text-left group"
+                        >
+                          <div className="aspect-[9/16] rounded-xl overflow-hidden bg-black/15 relative">
+                            <img
+                              src={s.thumbnail}
+                              alt={s.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
+                            />
+                          </div>
+                          <p className="mt-2 text-sm font-semibold line-clamp-2">{s.title}</p>
+                          <p className="text-xs text-[#606060] dark:text-[#aaa] tabular-nums">
+                            {formatViews(s.views)}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+
+                    {hasMoreShorts && onLoadMoreShorts && (
+                      <div
+                        ref={loadMoreShortsSentinelRef}
+                        className="mt-10 flex flex-col items-center justify-center gap-3"
+                      >
+                        <button
+                          type="button"
+                          data-testid="channel-load-more-shorts-btn"
+                          disabled={isLoadingMoreShorts}
+                          onClick={onLoadMoreShorts}
+                          className="h-10 px-6 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-semibold flex items-center gap-2 disabled:opacity-60"
+                        >
+                          {isLoadingMoreShorts && <Loader2 className="w-4 h-4 animate-spin" />}
+                          <span>
+                            {isLoadingMoreShorts ? 'Loading more Shorts...' : 'Load more Shorts'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}

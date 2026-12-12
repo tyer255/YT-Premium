@@ -543,7 +543,7 @@ export function WatchView({
                 {channel.verified && <VerifiedBadgeIcon className="w-3.5 h-3.5 text-[#606060] dark:text-[#aaa] shrink-0" />}
               </button>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] tabular-nums">
-                {formatSubscribers(channel.subscribers)}
+                {channel.subscribers > 0 ? formatSubscribers(channel.subscribers) : channel.handle}
               </p>
             </div>
           </div>
@@ -1117,7 +1117,27 @@ export function WatchView({
       {/* Compact Up Next List */}
       <div className="space-y-3">
         {relatedVideos.map((rel) => {
-          const relChannel = channels.find((c) => c.id === rel.channelId) || channel;
+          const matchedCh = channels.find((c) => c.id === rel.channelId);
+          const relChannel: Channel = matchedCh
+            ? {
+                ...matchedCh,
+                avatarUrl: matchedCh.avatarUrl || rel.channelAvatar,
+              }
+            : {
+                id: rel.channelId,
+                name: rel.channelName || channel.name,
+                handle: `@${(rel.channelName || 'creator').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'creator'}`,
+                verified: Boolean(rel.channelVerified),
+                subscribers: 0,
+                avatarUrl: rel.channelAvatar,
+                avatarBg: '#18181b',
+                avatarText: (rel.channelName || 'YT').slice(0, 2).toUpperCase(),
+                avatarAccent: '#ef4444',
+                bannerGradient: 'from-zinc-900 to-neutral-900',
+                description: '',
+                joinedDate: '',
+                totalViews: '',
+              };
           return (
             <VideoCard
               key={rel.id}

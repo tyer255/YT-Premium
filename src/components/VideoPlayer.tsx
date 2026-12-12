@@ -1,6 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Captions, Check, ExternalLink, Maximize, Minimize, Pause, Play, RotateCcw, Settings, Volume2, VolumeX } from 'lucide-react';
 import {
+  AlertCircle,
+  Captions,
+  Check,
+  ChevronsLeft,
+  ChevronsRight,
+  ExternalLink,
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  computeRelativeSeekTime,
   computeVirtualStreamSeek,
   deriveAvailableQualities,
   formatDuration,
@@ -11,7 +27,11 @@ import {
   isPlayerInitialLoadingState,
   isRealYouTubeId,
   normalizeQualityCode,
+  readPersistedPlayerPreferences,
+  resolveDoubleTapZone,
   resolvePlayableStreamId,
+  resolvePreferredQualityCode,
+  savePersistedPlayerPreferences,
   shouldAdvancePlaybackTimer,
   transitionPlayerState,
   type PlayerLifecycleState,
@@ -113,17 +133,36 @@ export function VideoPlayer({
   const [lifecycleState, setLifecycleState] = useState<PlayerLifecycleState>(() =>
     isPlaying ? 'initial_loading' : 'thumbnail_preview'
   );
-  const [ccEnabled, setCcEnabled] = useState(false);
+  // Persisted across ALL videos and refreshes so user's Subtitle & Quality preferences stick automatically
+  const [ccEnabled, setCcEnabled] = useState<boolean>(
+    () => readPersistedPlayerPreferences().subtitlesEnabled
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
 
   // Live available quality codes reported by the YouTube IFrame API (infoDelivery.availableQualityLevels)
   const [iframeQualityLevels, setIframeQualityLevels] = useState<string[]>([]);
-  // Defaults to highest available quality so playback is always sharp HD/4K instead of 480p
-  const [selectedQualityMode, setSelectedQualityMode] = useState<string>('highest');
+  // Persisted quality preference ('auto' allows fast ABR startup/seeking on long videos; any manual resolution sticks across every video)
+  const [selectedQualityMode, setSelectedQualityMode] = useState<string>(
+    () => readPersistedPlayerPreferences().qualityMode
+  );
   const [reportedPlaybackQuality, setReportedPlaybackQuality] = useState<string | null>(null);
   const [qualityNotice, setQualityNotice] = useState<string | null>(null);
   const [thumbFallbackStep, setThumbFallbackStep] = useState<number>(0);
+
+  // YouTube-style double-tap ±10s seek visual overlay state
+  const [doubleTapFeedback, setDoubleTapFeedback] = useState<{
+    side: 'left' | 'right';
+    seconds: number;
+    rippleId: number;
+    xPct: number;
+    yPct: number;
+  } | null>(null);
+
+  // Track which stream ID is mounted in the <iframe> src so we can reuse the live iframe via loadVideoById on subsequent video switches
+  const [mountedIframeStreamId, setMountedIframeStreamId] = useState<string>(() => effectiveStreamId);
+  const initialMountCcRef = useRef<boolean>(ccEnabled);
+  const initialMountQualityRef = useRef<string>(selectedQualityMode);
 
   // Effective values during the synchronous first frame of a video switch
   const effectiveLifecycleState: PlayerLifecycleState = isSwitchingRender
@@ -163,23 +202,16 @@ export function VideoPlayer({
     [availableQualityCodes]
   );
 
-  // Resolve the active YouTube quality code to enforce on the player
-  const activeQualityCode = useMemo(() => {
-    if (selectedQualityMode === 'highest' || selectedQualityMode === 'auto') {
-      if (
-        selectedQualityMode === 'auto' &&
-        reportedPlaybackQuality &&
-        availableQualityCodes.includes(reportedPlaybackQuality)
-      ) {
-        return reportedPlaybackQuality;
-      }
-      return highestQualityCode;
-    }
-    if (availableQualityCodes.includes(selectedQualityMode)) {
-      return selectedQualityMode;
-    }
-    return highestQualityCode;
-  }, [selectedQualityMode, reportedPlaybackQuality, availableQualityCodes, highestQualityCode]);
+  // Resolve the active YouTube quality code for this video while keeping the user's persisted preference intact
+  const activeQualityCode = useMemo(
+    () =>
+      resolvePreferredQualityCode(
+        selectedQualityMode,
+        availableQualityCodes,
+        reportedPlaybackQuality
+      ),
+    [selectedQualityMode, availableQualityCodes, reportedPlaybackQuality]
+  );
 
   const activeQualityOption = useMemo(
     () => getQualityOptionByCode(activeQualityCode, availableQualityCodes),
@@ -210,9 +242,20 @@ export function VideoPlayer({
   const hasKnownDurationRef = useRef<boolean>(hasKnownDuration);
   const isPlayingRef = useRef(isPlaying);
   const playbackSpeedRef = useRef(playbackSpeed);
+  const ccEnabledRef = useRef(ccEnabled);
+  const selectedQualityModeRef = useRef(selectedQualityMode);
   const activeQualityCodeRef = useRef(activeQualityCode);
   const highestQualityCodeRef = useRef(highestQualityCode);
+  const lastAppliedQualityKeyRef = useRef<string>('');
+  const lastIframeStateRef = useRef<number>(-1);
   const settingsRef = useRef<HTMLDivElement>(null);
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'center' | 'right' } | null>(null);
+  const singleTapTimerRef = useRef<number | null>(null);
+  const doubleTapHideTimerRef = useRef<number | null>(null);
+  const doubleTapSeekCommitTimerRef = useRef<number | null>(null);
+  const doubleTapFeedbackRef = useRef(doubleTapFeedback);
+  const noticeTimerRef = useRef<number | null>(null);
+  const loadFallbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     effectiveDurationRef.current = effectiveDuration;
@@ -233,9 +276,44 @@ export function VideoPlayer({
   }, [playbackSpeed]);
 
   useEffect(() => {
+    ccEnabledRef.current = ccEnabled;
+  }, [ccEnabled]);
+
+  useEffect(() => {
+    selectedQualityModeRef.current = selectedQualityMode;
+  }, [selectedQualityMode]);
+
+  useEffect(() => {
     activeQualityCodeRef.current = activeQualityCode;
     highestQualityCodeRef.current = highestQualityCode;
   }, [activeQualityCode, highestQualityCode]);
+
+  useEffect(() => {
+    doubleTapFeedbackRef.current = doubleTapFeedback;
+  }, [doubleTapFeedback]);
+
+  const showTransientNotice = (text: string) => {
+    setQualityNotice(text);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setQualityNotice((curr) => (curr === text ? null : curr));
+      noticeTimerRef.current = null;
+    }, 1700);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current !== null) window.clearTimeout(singleTapTimerRef.current);
+      if (doubleTapHideTimerRef.current !== null) window.clearTimeout(doubleTapHideTimerRef.current);
+      if (doubleTapSeekCommitTimerRef.current !== null) {
+        window.clearTimeout(doubleTapSeekCommitTimerRef.current);
+      }
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+      if (loadFallbackTimerRef.current !== null) window.clearTimeout(loadFallbackTimerRef.current);
+    };
+  }, []);
 
   const stopHandshakePolling = () => {
     if (handshakeIntervalRef.current !== null) {
@@ -281,14 +359,14 @@ export function VideoPlayer({
       if (
         playbackSessionRef.current !== activeSession ||
         iframeApiConnectedRef.current ||
-        ticks >= 40
+        ticks >= 35
       ) {
         stopHandshakePolling();
         return;
       }
       ticks += 1;
       sendWidgetHandshake(iframeRef.current?.contentWindow);
-    }, 250);
+    }, 100);
   };
 
   // Keep fullscreen state synchronized when user exits fullscreen via Escape key
@@ -300,16 +378,89 @@ export function VideoPlayer({
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
+  const applyIframeSubtitles = (win: Window | null | undefined, enabled: boolean) => {
+    if (!win) return;
+    try {
+      if (enabled) {
+        win.postMessage(
+          JSON.stringify({ event: 'command', func: 'loadModule', args: ['captions'] }),
+          '*'
+        );
+        win.postMessage(
+          JSON.stringify({
+            event: 'command',
+            func: 'setOption',
+            args: ['captions', 'track', { languageCode: 'en' }],
+          }),
+          '*'
+        );
+        win.postMessage(
+          JSON.stringify({
+            event: 'command',
+            func: 'setOption',
+            args: ['captions', 'reload', true],
+          }),
+          '*'
+        );
+      } else {
+        win.postMessage(
+          JSON.stringify({
+            event: 'command',
+            func: 'setOption',
+            args: ['captions', 'track', {}],
+          }),
+          '*'
+        );
+        win.postMessage(
+          JSON.stringify({ event: 'command', func: 'unloadModule', args: ['captions'] }),
+          '*'
+        );
+        win.postMessage(
+          JSON.stringify({ event: 'command', func: 'unloadModule', args: ['cc'] }),
+          '*'
+        );
+      }
+    } catch {
+      // Ignore cross-origin frame teardown errors
+    }
+  };
+
   const enforceIframeQuality = (
     win: Window | null | undefined,
-    codeToApply: string,
-    flushBuffer = false
+    modeToApply: string,
+    resolvedCode: string,
+    forceApply = false
   ) => {
     if (!win) return;
+    const dedupeKey = `${playbackSessionRef.current}:${modeToApply}:${resolvedCode}`;
+    if (!forceApply && lastAppliedQualityKeyRef.current === dedupeKey) {
+      return;
+    }
+    lastAppliedQualityKeyRef.current = dedupeKey;
+
+    if (modeToApply === 'auto') {
+      // Adaptive Bitrate (ABR): allow fast keyframe startup and instant long-video seeking without locking min===max to 4K/1080p
+      win.postMessage(
+        JSON.stringify({
+          event: 'command',
+          func: 'setPlaybackQualityRange',
+          args: ['small', highestQualityCodeRef.current],
+        }),
+        '*'
+      );
+      win.postMessage(
+        JSON.stringify({
+          event: 'command',
+          func: 'setPlaybackQuality',
+          args: ['default'],
+        }),
+        '*'
+      );
+      return;
+    }
+
     const targetCode =
-      codeToApply === 'auto' || codeToApply === 'highest'
-        ? highestQualityCodeRef.current
-        : codeToApply;
+      modeToApply === 'highest' ? highestQualityCodeRef.current : resolvedCode;
 
     win.postMessage(
       JSON.stringify({
@@ -327,45 +478,15 @@ export function VideoPlayer({
       }),
       '*'
     );
-    if (flushBuffer && !video.isLive) {
-      const rawStreamSec = Math.max(
-        0,
-        Math.floor(timeRef.current - streamTimeOffsetRef.current)
-      );
-      const safeRawSec =
-        iframeDurationRef.current > 5
-          ? Math.min(rawStreamSec, Math.max(0, iframeDurationRef.current - 2))
-          : rawStreamSec;
-      seekTargetRawRef.current = safeRawSec;
-      seekTimestampRef.current = performance.now();
-      win.postMessage(
-        JSON.stringify({
-          event: 'command',
-          func: 'seekTo',
-          args: [safeRawSec, true],
-        }),
-        '*'
-      );
-      if (isPlayingRef.current) {
-        win.postMessage(
-          JSON.stringify({
-            event: 'command',
-            func: 'playVideo',
-            args: [],
-          }),
-          '*'
-        );
-      }
-    }
   };
 
-  // Reset all player state and increment session ID when switching to a new video
+  // Reset per-video playback state when switching to a new video while PRESERVING Subtitle & Quality preferences!
+  // Reuses the live YouTube iframe via loadVideoById for instant ~300ms video switching when already connected.
   useEffect(() => {
     const wasSwitch = renderedVideoIdRef.current !== video.id;
     renderedVideoIdRef.current = video.id;
     playbackSessionRef.current += 1;
-    iframeApiConnectedRef.current = false;
-    stopHandshakePolling();
+    const nextSession = playbackSessionRef.current;
 
     timeRef.current = 0;
     lastReportedToParentRef.current = 0;
@@ -376,21 +497,28 @@ export function VideoPlayer({
     seekTimestampRef.current = 0;
     lastInfoDeliveryAtRef.current = 0;
     qualityEnforcedOnceRef.current = false;
+    lastAppliedQualityKeyRef.current = '';
+    lastIframeStateRef.current = -1;
     iframePlayingConfirmedRef.current = false;
 
-    setIframeLoaded(false);
+    if (loadFallbackTimerRef.current !== null) {
+      window.clearTimeout(loadFallbackTimerRef.current);
+      loadFallbackTimerRef.current = null;
+    }
+
     setAutoMutedForPlayback(false);
     setCanvasFallbackActive(false);
     setIframePlayingConfirmed(false);
     setIframeDuration(0);
     setSettingsOpen(false);
+    setDoubleTapFeedback(null);
     setIframeQualityLevels([]);
     setReportedPlaybackQuality(null);
     setThumbFallbackStep(0);
     setFailedStreamIds(new Set());
     setRetryAttempt(0);
     setErrorMessage(null);
-    setSelectedQualityMode((prev) => (prev === 'auto' ? 'auto' : 'highest'));
+    // NOTE: Do NOT reset ccEnabled or selectedQualityMode — user preferences persist across every video!
     setLifecycleState(
       transitionPlayerState('idle', {
         type: 'SELECT_VIDEO',
@@ -399,12 +527,104 @@ export function VideoPlayer({
       })
     );
 
+    const canReuseLiveIframe =
+      wasSwitch &&
+      iframeApiConnectedRef.current &&
+      isRealYouTubeId(effectiveStreamId) &&
+      Boolean(iframeRef.current?.contentWindow);
+
+    if (canReuseLiveIframe) {
+      const win = iframeRef.current!.contentWindow!;
+      setIframeLoaded(true);
+      try {
+        win.postMessage(
+          JSON.stringify({
+            event: 'command',
+            func: isPlayingRef.current ? 'loadVideoById' : 'cueVideoById',
+            args: [{ videoId: effectiveStreamId, startSeconds: 0 }],
+          }),
+          '*'
+        );
+        if (playbackSpeedRef.current !== 1) {
+          win.postMessage(
+            JSON.stringify({
+              event: 'command',
+              func: 'setPlaybackRate',
+              args: [playbackSpeedRef.current],
+            }),
+            '*'
+          );
+        }
+        applyIframeSubtitles(win, ccEnabledRef.current);
+      } catch {
+        iframeApiConnectedRef.current = false;
+        setIframeLoaded(false);
+        initialMountCcRef.current = ccEnabledRef.current;
+        initialMountQualityRef.current = selectedQualityModeRef.current;
+        setMountedIframeStreamId(effectiveStreamId);
+      }
+
+      // Safety net: if reused iframe doesn't begin buffering/playing within 2.5s, fall back to fresh iframe mount
+      loadFallbackTimerRef.current = window.setTimeout(() => {
+        if (
+          playbackSessionRef.current !== nextSession ||
+          iframePlayingConfirmedRef.current ||
+          lastIframeStateRef.current === 1 ||
+          lastIframeStateRef.current === 3
+        ) {
+          return;
+        }
+        iframeApiConnectedRef.current = false;
+        setIframeLoaded(false);
+        initialMountCcRef.current = ccEnabledRef.current;
+        initialMountQualityRef.current = selectedQualityModeRef.current;
+        setMountedIframeStreamId(effectiveStreamId);
+      }, 2500);
+    } else if (wasSwitch || mountedIframeStreamId !== effectiveStreamId) {
+      iframeApiConnectedRef.current = false;
+      stopHandshakePolling();
+      setIframeLoaded(false);
+      initialMountCcRef.current = ccEnabledRef.current;
+      initialMountQualityRef.current = selectedQualityModeRef.current;
+      setMountedIframeStreamId(effectiveStreamId);
+    }
+
     return () => {
       stopHandshakePolling();
+      if (loadFallbackTimerRef.current !== null) {
+        window.clearTimeout(loadFallbackTimerRef.current);
+        loadFallbackTimerRef.current = null;
+      }
     };
   }, [video.id]);
 
-  // Silence previous iframe on unmount or before stream swap so old audio never leaks
+  // Sync mounted iframe stream ID if stream fallback/upgrade resolves a new ID within the same video session
+  useEffect(() => {
+    if (!isRealYouTubeId(effectiveStreamId)) return;
+    if (effectiveStreamId === mountedIframeStreamId) return;
+    if (iframeApiConnectedRef.current && iframeRef.current?.contentWindow) {
+      try {
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({
+            event: 'command',
+            func: isPlayingRef.current ? 'loadVideoById' : 'cueVideoById',
+            args: [{ videoId: effectiveStreamId, startSeconds: 0 }],
+          }),
+          '*'
+        );
+        return;
+      } catch {
+        // Fall through to full iframe remount
+      }
+    }
+    iframeApiConnectedRef.current = false;
+    setIframeLoaded(false);
+    initialMountCcRef.current = ccEnabledRef.current;
+    initialMountQualityRef.current = selectedQualityModeRef.current;
+    setMountedIframeStreamId(effectiveStreamId);
+  }, [effectiveStreamId, retryAttempt, retryNonce]);
+
+  // Silence previous iframe on unmount or manual retry so old audio never leaks
   useEffect(() => {
     const win = iframeRef.current?.contentWindow;
     return () => {
@@ -421,9 +641,9 @@ export function VideoPlayer({
         // Ignore cross-origin detach errors
       }
     };
-  }, [effectiveStreamId, retryNonce]);
+  }, [mountedIframeStreamId, retryNonce]);
 
-  // Autoplay-policy recovery: if the iframe loaded & user wants playback, retry with mute+playVideo after 1.8s so Chrome/Safari/Mobile autoplay policies never stall the video on the thumbnail
+  // Autoplay-policy recovery: if iframe loaded & user wants playback, retry with mute+playVideo after 1.1s ONLY if not already buffering/playing
   useEffect(() => {
     if (!isRealYT || !isPlaying || !iframeLoaded || iframePlayingConfirmed || lifecycleState === 'error') {
       return;
@@ -434,7 +654,9 @@ export function VideoPlayer({
       if (
         playbackSessionRef.current !== activeSession ||
         iframePlayingConfirmedRef.current ||
-        !isPlayingRef.current
+        !isPlayingRef.current ||
+        lastIframeStateRef.current === 3 ||
+        lastIframeStateRef.current === 1
       ) {
         return;
       }
@@ -445,9 +667,9 @@ export function VideoPlayer({
         win.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
         win.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
       }
-    }, 1800);
+    }, 1100);
 
-    // If privacy blockers prevent YouTube's postMessage API from reporting back after 3.8s, reveal the live iframe so the video isn't hidden under the thumbnail shield
+    // If privacy blockers prevent YouTube's postMessage API from reporting back after 3.2s, reveal the live iframe so the video isn't hidden under the thumbnail shield
     const blindPlaybackTimer = window.setTimeout(() => {
       if (
         playbackSessionRef.current !== activeSession ||
@@ -460,7 +682,7 @@ export function VideoPlayer({
       iframePlayingConfirmedRef.current = true;
       setIframePlayingConfirmed(true);
       setLifecycleState((prev) => transitionPlayerState(prev, { type: 'PLAYING_CONFIRMED' }));
-    }, 3800);
+    }, 3200);
 
     return () => {
       window.clearTimeout(autoplayFallbackTimer);
@@ -468,11 +690,16 @@ export function VideoPlayer({
     };
   }, [isRealYT, isPlaying, iframeLoaded, iframePlayingConfirmed, lifecycleState, effectiveStreamId, retryNonce]);
 
-  // Whenever available qualities or selected quality change, enforce target quality on iframe without resetting playback
+  // Whenever available qualities or selected quality change, enforce target quality on iframe cleanly (deduplicated)
   useEffect(() => {
-    if (!isRealYT || !iframeRef.current?.contentWindow) return;
-    enforceIframeQuality(iframeRef.current.contentWindow, activeQualityCode, false);
-  }, [isRealYT, activeQualityCode, highestQualityCode]);
+    if (!isRealYT || !iframeApiConnectedRef.current || !iframeRef.current?.contentWindow) return;
+    enforceIframeQuality(
+      iframeRef.current.contentWindow,
+      selectedQualityMode,
+      activeQualityCode,
+      false
+    );
+  }, [isRealYT, selectedQualityMode, activeQualityCode, highestQualityCode]);
 
   // Close Settings popover when clicking outside
   useEffect(() => {
@@ -529,6 +756,7 @@ export function VideoPlayer({
 
     const handlePlayerStateCode = (stateCode: number) => {
       if (playbackSessionRef.current !== activeSession) return;
+      lastIframeStateRef.current = stateCode;
 
       if (stateCode === 1) {
         // 1 = YT.PlayerState.PLAYING
@@ -539,9 +767,21 @@ export function VideoPlayer({
         if (!wasConfirmed) {
           enforceIframeQuality(
             iframeRef.current?.contentWindow,
+            selectedQualityModeRef.current,
             activeQualityCodeRef.current,
             false
           );
+          applyIframeSubtitles(iframeRef.current?.contentWindow, ccEnabledRef.current);
+          if (playbackSpeedRef.current !== 1) {
+            iframeRef.current?.contentWindow?.postMessage(
+              JSON.stringify({
+                event: 'command',
+                func: 'setPlaybackRate',
+                args: [playbackSpeedRef.current],
+              }),
+              '*'
+            );
+          }
         }
         if (!isPlayingRef.current) {
           iframeRef.current?.contentWindow?.postMessage(
@@ -639,6 +879,7 @@ export function VideoPlayer({
                 qualityEnforcedOnceRef.current = true;
                 enforceIframeQuality(
                   iframeRef.current?.contentWindow,
+                  selectedQualityModeRef.current,
                   activeQualityCodeRef.current,
                   false
                 );
@@ -804,9 +1045,21 @@ export function VideoPlayer({
           setLifecycleState((prev) => transitionPlayerState(prev, { type: 'PLAYER_READY' }));
           enforceIframeQuality(
             iframeRef.current?.contentWindow,
+            selectedQualityModeRef.current,
             activeQualityCodeRef.current,
             false
           );
+          applyIframeSubtitles(iframeRef.current?.contentWindow, ccEnabledRef.current);
+          if (playbackSpeedRef.current !== 1) {
+            iframeRef.current?.contentWindow?.postMessage(
+              JSON.stringify({
+                event: 'command',
+                func: 'setPlaybackRate',
+                args: [playbackSpeedRef.current],
+              }),
+              '*'
+            );
+          }
           if (isPlayingRef.current) {
             iframeRef.current?.contentWindow?.postMessage(
               JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
@@ -1160,30 +1413,15 @@ export function VideoPlayer({
     onPlayingChange(true);
   };
 
-  const handleToggleSubtitles = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const next = !ccEnabled;
+  const handleToggleSubtitles = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const next = !ccEnabledRef.current;
+    ccEnabledRef.current = next;
     setCcEnabled(next);
+    savePersistedPlayerPreferences({ subtitlesEnabled: next });
+    showTransientNotice(next ? 'Subtitles: On' : 'Subtitles: Off');
     if (isRealYT && !useCanvasEngine && iframeRef.current?.contentWindow) {
-      const win = iframeRef.current.contentWindow;
-      win.postMessage(
-        JSON.stringify({
-          event: 'command',
-          func: next ? 'loadModule' : 'unloadModule',
-          args: ['captions'],
-        }),
-        '*'
-      );
-      if (next) {
-        win.postMessage(
-          JSON.stringify({
-            event: 'command',
-            func: 'setOption',
-            args: ['captions', 'track', { languageCode: 'en' }],
-          }),
-          '*'
-        );
-      }
+      applyIframeSubtitles(iframeRef.current.contentWindow, next);
     }
   };
 
@@ -1202,22 +1440,25 @@ export function VideoPlayer({
   };
 
   const handleSelectQuality = (modeOrCode: string) => {
+    selectedQualityModeRef.current = modeOrCode;
     setSelectedQualityMode(modeOrCode);
+    savePersistedPlayerPreferences({ qualityMode: modeOrCode });
     setThumbFallbackStep(0);
-    const targetCode = modeOrCode === 'auto' ? highestQualityCode : modeOrCode;
-    const opt = getQualityOptionByCode(targetCode, availableQualityCodes);
+    const resolvedCode = resolvePreferredQualityCode(
+      modeOrCode,
+      availableQualityCodes,
+      reportedPlaybackQuality
+    );
+    const opt = getQualityOptionByCode(resolvedCode, availableQualityCodes);
     const displayLabel =
       modeOrCode === 'auto'
         ? `Auto (${opt.label}${opt.badge ? ` ${opt.badge}` : ''})`
         : `${opt.label}${opt.badge ? ` ${opt.badge}` : ''}`;
 
-    setQualityNotice(`Quality: ${displayLabel}`);
-    setTimeout(() => {
-      setQualityNotice((curr) => (curr === `Quality: ${displayLabel}` ? null : curr));
-    }, 1800);
+    showTransientNotice(`Quality: ${displayLabel}`);
 
     if (isRealYT && !useCanvasEngine && iframeRef.current?.contentWindow) {
-      enforceIframeQuality(iframeRef.current.contentWindow, targetCode, true);
+      enforceIframeQuality(iframeRef.current.contentWindow, modeOrCode, resolvedCode, true);
     }
   };
 
@@ -1232,12 +1473,12 @@ export function VideoPlayer({
     }
   };
 
-  const seekToClientX = (clientX: number, rect: DOMRect) => {
+  // Send a single clean seekTo command to YouTube without spamming aborted range requests
+  const commitSeekTo = (targetSec: number) => {
     if (video.isLive || effectiveDuration <= 0) return;
-    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    const targetSec = pct * effectiveDuration;
+    const clampedTarget = Math.max(0, Math.min(effectiveDuration, targetSec));
     const { iframeSeekSec, streamTimeOffsetSec } = computeVirtualStreamSeek(
-      targetSec,
+      clampedTarget,
       iframeDurationRef.current
     );
     streamTimeOffsetRef.current = streamTimeOffsetSec;
@@ -1245,11 +1486,13 @@ export function VideoPlayer({
     seekTargetRawRef.current = iframeSeekSec;
     seekTimestampRef.current = performance.now();
     isWrappingSegmentRef.current = false;
-    timeRef.current = targetSec;
-    lastReportedToParentRef.current = targetSec;
-    onTimeUpdate(targetSec);
+    timeRef.current = clampedTarget;
+    lastReportedToParentRef.current = clampedTarget;
+    onTimeUpdate(clampedTarget);
+
     if (isRealYT && !useCanvasEngine && iframeRef.current?.contentWindow) {
-      iframeRef.current.contentWindow.postMessage(
+      const win = iframeRef.current.contentWindow;
+      win.postMessage(
         JSON.stringify({
           event: 'command',
           func: 'seekTo',
@@ -1257,8 +1500,8 @@ export function VideoPlayer({
         }),
         '*'
       );
-      if (isPlayingRef.current) {
-        iframeRef.current.contentWindow.postMessage(
+      if (isPlayingRef.current && lastIframeStateRef.current !== 1) {
+        win.postMessage(
           JSON.stringify({
             event: 'command',
             func: 'playVideo',
@@ -1270,39 +1513,178 @@ export function VideoPlayer({
     }
   };
 
-  const handleScrubClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (video.isLive) return;
-    setLifecycleState((prev) => transitionPlayerState(prev, { type: 'SEEK_START' }));
-    const rect = e.currentTarget.getBoundingClientRect();
-    seekToClientX(e.clientX, rect);
-    setHoverTime(null);
-    setTimeout(() => {
-      setLifecycleState((prev) =>
-        transitionPlayerState(prev, {
-          type: 'SEEK_END',
-          isPlaying: isPlayingRef.current,
-          hasConfirmedPlay: iframePlayingConfirmedRef.current,
-        })
-      );
-    }, 180);
+  // Relative seek helper for YouTube-style double-tap ±10s and keyboard shortcuts (coalesces rapid taps into 1 fast seekTo)
+  const seekByDelta = (deltaSec: number, coalesceMs = 0) => {
+    if (video.isLive || effectiveDuration <= 0) return;
+    const targetSec = computeRelativeSeekTime(timeRef.current, deltaSec, effectiveDuration);
+    timeRef.current = targetSec;
+    lastReportedToParentRef.current = targetSec;
+    onTimeUpdate(targetSec);
+
+    if (doubleTapSeekCommitTimerRef.current !== null) {
+      window.clearTimeout(doubleTapSeekCommitTimerRef.current);
+      doubleTapSeekCommitTimerRef.current = null;
+    }
+
+    if (coalesceMs > 0) {
+      doubleTapSeekCommitTimerRef.current = window.setTimeout(() => {
+        doubleTapSeekCommitTimerRef.current = null;
+        commitSeekTo(timeRef.current);
+      }, coalesceMs);
+    } else {
+      commitSeekTo(targetSec);
+    }
   };
 
+  const triggerDoubleTapSeek = (
+    side: 'left' | 'right',
+    xPct = side === 'right' ? 78 : 22,
+    yPct = 50
+  ) => {
+    if (video.isLive) return;
+    const delta = side === 'right' ? 10 : -10;
+    const prev = doubleTapFeedbackRef.current;
+    const nextSeconds = prev && prev.side === side ? prev.seconds + 10 : 10;
+    const nextFeedback = {
+      side,
+      seconds: nextSeconds,
+      rippleId: Date.now() + Math.random(),
+      xPct,
+      yPct,
+    };
+    doubleTapFeedbackRef.current = nextFeedback;
+    setDoubleTapFeedback(nextFeedback);
+
+    if (doubleTapHideTimerRef.current !== null) {
+      window.clearTimeout(doubleTapHideTimerRef.current);
+    }
+    doubleTapHideTimerRef.current = window.setTimeout(() => {
+      doubleTapFeedbackRef.current = null;
+      setDoubleTapFeedback(null);
+      doubleTapHideTimerRef.current = null;
+    }, 750);
+
+    // 110ms coalesce: imperceptible on a single double-tap, avoids redundant buffer resets on rapid +20s/+30s taps
+    seekByDelta(delta, 110);
+  };
+
+  // Unified YouTube-style tap handler: Left/Right double-tap seeks -10s/+10s (and accumulates rapid taps), single tap toggles play/pause
+  const handlePlayerSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const zone = resolveDoubleTapZone(e.clientX, rect.left, rect.width);
+    const xPct = Math.max(8, Math.min(92, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+    const yPct = Math.max(15, Math.min(85, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+    const now = performance.now();
+
+    if (video.isLive || zone === 'center') {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      togglePlay();
+      return;
+    }
+
+    // If a double-tap seek session is already active on this side, each additional tap immediately adds another ±10s!
+    if (doubleTapFeedbackRef.current && doubleTapFeedbackRef.current.side === zone) {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      triggerDoubleTapSeek(zone, xPct, yPct);
+      return;
+    }
+
+    // Second tap on the same side within 280ms -> Double-Tap ±10s Seek!
+    if (
+      lastTapRef.current &&
+      lastTapRef.current.side === zone &&
+      now - lastTapRef.current.time <= 280
+    ) {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      triggerDoubleTapSeek(zone, xPct, yPct);
+      return;
+    }
+
+    // First tap on left/right side: wait briefly (230ms) to distinguish single-tap play/pause from double-tap seek
+    lastTapRef.current = { time: now, side: zone };
+    if (singleTapTimerRef.current !== null) {
+      window.clearTimeout(singleTapTimerRef.current);
+    }
+    singleTapTimerRef.current = window.setTimeout(() => {
+      singleTapTimerRef.current = null;
+      lastTapRef.current = null;
+      togglePlay();
+    }, 230);
+  };
+
+  // Desktop keyboard shortcuts (J = -10s, L = +10s, C = Subtitles) when user isn't typing in a field
+  useEffect(() => {
+    if (isMinimized) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'l' && !video.isLive) {
+        e.preventDefault();
+        triggerDoubleTapSeek('right');
+      } else if (key === 'j' && !video.isLive) {
+        e.preventDefault();
+        triggerDoubleTapSeek('left');
+      } else if (key === 'c') {
+        e.preventDefault();
+        handleToggleSubtitles();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isMinimized, video.isLive, effectiveDuration]);
+
+  // Single-commit scrub handler: smooth 60fps preview while dragging, ONE clean seekTo on pointer release (eliminates duplicate click+pointerDown double seeks!)
   const handleScrubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    if (video.isLive) return;
+    if (video.isLive || effectiveDuration <= 0) return;
     setIsScrubbing(true);
     setLifecycleState((prev) => transitionPlayerState(prev, { type: 'SEEK_START' }));
+
     const barEl = e.currentTarget;
-    const rect = barEl.getBoundingClientRect();
-    seekToClientX(e.clientX, rect);
+    const calcSec = (clientX: number) => {
+      const rect = barEl.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+      return pct * effectiveDuration;
+    };
+
+    let latestTargetSec = calcSec(e.clientX);
+    timeRef.current = latestTargetSec;
+    lastReportedToParentRef.current = latestTargetSec;
+    onTimeUpdate(latestTargetSec);
 
     const onPointerMove = (moveEvt: PointerEvent) => {
-      const updatedRect = barEl.getBoundingClientRect();
-      seekToClientX(moveEvt.clientX, updatedRect);
+      latestTargetSec = calcSec(moveEvt.clientX);
+      timeRef.current = latestTargetSec;
+      lastReportedToParentRef.current = latestTargetSec;
+      onTimeUpdate(latestTargetSec);
     };
+
     const onPointerUp = () => {
       setIsScrubbing(false);
+      setHoverTime(null);
+      commitSeekTo(latestTargetSec);
       setLifecycleState((prev) =>
         transitionPlayerState(prev, {
           type: 'SEEK_END',
@@ -1312,9 +1694,12 @@ export function VideoPlayer({
       );
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
+
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
   };
 
   const handleScrubMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1335,8 +1720,15 @@ export function VideoPlayer({
     : 0;
 
   const originParam = typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
-  // Keep embedUrl 100% static per (effectiveStreamId, retryNonce) so dynamic quality updates never reload the iframe from 0:00!
-  const embedUrl = `https://www.youtube.com/embed/${effectiveStreamId}?autoplay=1&controls=0&modestbranding=1&rel=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&enablejsapi=1&vq=hd1080${originParam}`;
+  const initialVqParam =
+    initialMountQualityRef.current &&
+    initialMountQualityRef.current !== 'auto' &&
+    initialMountQualityRef.current !== 'highest'
+      ? `&vq=${encodeURIComponent(initialMountQualityRef.current)}`
+      : '';
+  const initialCcParam = `&cc_load_policy=${initialMountCcRef.current ? 1 : 0}`;
+  // Keep embedUrl static per (mountedIframeStreamId, retryNonce) so dynamic quality/CC updates & loadVideoById video switches never reload the iframe from scratch!
+  const embedUrl = `https://www.youtube.com/embed/${mountedIframeStreamId}?autoplay=1&controls=0&modestbranding=1&rel=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&enablejsapi=1${initialCcParam}${initialVqParam}${originParam}`;
 
   const qualityFilterClass =
     activeQualityOption.resolution <= 144
@@ -1374,7 +1766,7 @@ export function VideoPlayer({
           {/* 200% internal high-DPI layout box scaled by 0.52 so YouTube's internal ABR sees a Full HD / 4K viewport even on 360px mobile screens */}
           <iframe
             ref={iframeRef}
-            key={`${video.id}_${effectiveStreamId}_${retryNonce}`}
+            key={`${mountedIframeStreamId}_${retryNonce}`}
             src={embedUrl}
             title={video.title}
             data-testid="youtube-embed-iframe"
@@ -1387,7 +1779,13 @@ export function VideoPlayer({
               const win = e.currentTarget.contentWindow;
               if (!win) return;
               startHandshakePolling(win);
-              enforceIframeQuality(win, activeQualityCodeRef.current, false);
+              enforceIframeQuality(
+                win,
+                selectedQualityModeRef.current,
+                activeQualityCodeRef.current,
+                false
+              );
+              applyIframeSubtitles(win, ccEnabledRef.current);
               win.postMessage(
                 JSON.stringify({
                   event: 'command',
@@ -1721,21 +2119,65 @@ export function VideoPlayer({
         </div>
       )}
 
-      {/* Clean Video Surface Hit-Area for Tapping Play/Pause (when in full Watch mode) */}
+      {/* YouTube-Style Double-Tap ±10s Seek Ripple Overlay */}
+      {!isMinimized && doubleTapFeedback && (
+        <div
+          key={doubleTapFeedback.side}
+          data-testid="double-tap-seek-overlay"
+          data-direction={doubleTapFeedback.side === 'right' ? 'forward' : 'backward'}
+          data-seconds={doubleTapFeedback.seconds}
+          className={`absolute inset-y-0 z-25 w-[44%] pointer-events-none flex flex-col items-center justify-center overflow-hidden bg-white/15 backdrop-blur-[2px] text-white transition-opacity duration-150 ${
+            doubleTapFeedback.side === 'right'
+              ? 'right-0 rounded-l-[100%]'
+              : 'left-0 rounded-r-[100%]'
+          }`}
+        >
+          <span
+            key={doubleTapFeedback.rippleId}
+            className="absolute w-28 h-28 rounded-full bg-white/25 animate-ping pointer-events-none"
+            style={{
+              left: doubleTapFeedback.side === 'right' ? '50%' : '50%',
+              top: `${doubleTapFeedback.yPct}%`,
+              transform: 'translate(-50%, -50%)',
+            }}
+          />
+          <div className="relative z-10 flex flex-col items-center justify-center gap-1.5 drop-shadow-md">
+            <div className="flex items-center gap-0.5">
+              {doubleTapFeedback.side === 'right' ? (
+                <ChevronsRight className="w-8 h-8 sm:w-9 sm:h-9 text-white animate-pulse" />
+              ) : (
+                <ChevronsLeft className="w-8 h-8 sm:w-9 sm:h-9 text-white animate-pulse" />
+              )}
+            </div>
+            <span className="text-xs sm:text-sm font-semibold tracking-wide tabular-nums">
+              {doubleTapFeedback.seconds} seconds
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Video Surface Hit-Area for Tapping Play/Pause & Double-Tap ±10s Seek (when in full Watch mode) */}
       {!isMinimized && (
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           data-testid="player-surface-hitarea"
-          onClick={togglePlay}
-          aria-label={isPlaying ? 'Pause video' : 'Play video'}
-          className="absolute inset-0 z-20 w-full h-full cursor-pointer bg-transparent flex items-center justify-center focus:outline-none"
+          onClick={handlePlayerSurfaceClick}
+          onKeyDown={(e) => {
+            if (e.key === ' ' || e.key === 'Enter') {
+              e.preventDefault();
+              togglePlay();
+            }
+          }}
+          aria-label={isPlaying ? 'Pause video or double-tap sides to seek 10 seconds' : 'Play video'}
+          className="absolute inset-0 z-20 w-full h-full cursor-pointer bg-transparent flex items-center justify-center focus:outline-none touch-manipulation"
         >
           {!isPlaying && effectiveLifecycleState !== 'error' && (
             <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-full yt-liquid-glass-dark text-white flex items-center justify-center transition-transform hover:scale-105">
               <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-white ml-0.5" />
             </span>
           )}
-        </button>
+        </div>
       )}
 
       {/* Clean, Distraction-Free Bottom Playback Controls & Bottom-Pinned Seek Timeline (only in full Watch mode) */}
@@ -1836,7 +2278,6 @@ export function VideoPlayer({
             aria-valuemax={safeDuration}
             aria-valuenow={Math.floor(currentTime)}
             tabIndex={0}
-            onClick={handleScrubClick}
             onPointerDown={handleScrubPointerDown}
             onMouseMove={handleScrubMove}
             onMouseLeave={() => setHoverTime(null)}
@@ -1844,14 +2285,10 @@ export function VideoPlayer({
               if (video.isLive) return;
               if (e.key === 'ArrowRight') {
                 e.preventDefault();
-                const next = Math.min(safeDuration, currentTime + 5);
-                timeRef.current = next;
-                onTimeUpdate(next);
+                seekByDelta(5, 80);
               } else if (e.key === 'ArrowLeft') {
                 e.preventDefault();
-                const prev = Math.max(0, currentTime - 5);
-                timeRef.current = prev;
-                onTimeUpdate(prev);
+                seekByDelta(-5, 80);
               }
             }}
             className="pointer-events-auto relative w-full h-3.5 flex items-center cursor-pointer group/bar touch-none"

@@ -25,6 +25,9 @@ import {
   getQualityOptionsForCodes,
   isRealYouTubeId,
   normalizeQualityCode,
+  readPersistedPlayerPreferences,
+  resolvePreferredQualityCode,
+  savePersistedPlayerPreferences,
 } from '../utils/youtubeLogic';
 import type { Channel, ReactionType, ShortItem } from '../types/youtube';
 
@@ -64,7 +67,9 @@ export function ShortsView({
   const [playingShortIds, setPlayingShortIds] = useState<Record<string, boolean>>({});
   const [shortErrorFallbackIds, setShortErrorFallbackIds] = useState<Record<string, boolean>>({});
   const [shortQualityLevelsMap, setShortQualityLevelsMap] = useState<Record<string, string[]>>({});
-  const [selectedShortQualityMode, setSelectedShortQualityMode] = useState<string>('highest');
+  const [selectedShortQualityMode, setSelectedShortQualityMode] = useState<string>(
+    () => readPersistedPlayerPreferences().qualityMode
+  );
   const [shortQualityMenuOpen, setShortQualityMenuOpen] = useState(false);
   const [shortQualityNotice, setShortQualityNotice] = useState<string | null>(null);
   const [shortThumbFallback, setShortThumbFallback] = useState<Record<string, number>>({});
@@ -104,14 +109,10 @@ export function ShortsView({
     [availableQualityCodes]
   );
 
-  const activeQualityCode = useMemo(() => {
-    if (selectedShortQualityMode === 'highest' || selectedShortQualityMode === 'auto') {
-      return highestQualityCode;
-    }
-    return availableQualityCodes.includes(selectedShortQualityMode)
-      ? selectedShortQualityMode
-      : highestQualityCode;
-  }, [selectedShortQualityMode, availableQualityCodes, highestQualityCode]);
+  const activeQualityCode = useMemo(
+    () => resolvePreferredQualityCode(selectedShortQualityMode, availableQualityCodes),
+    [selectedShortQualityMode, availableQualityCodes]
+  );
 
   const activeQualityOption = useMemo(
     () => getQualityOptionByCode(activeQualityCode, availableQualityCodes),
@@ -438,7 +439,8 @@ export function ShortsView({
 
   const handleSelectShortQuality = (modeOrCode: string) => {
     setSelectedShortQualityMode(modeOrCode);
-    const targetCode = modeOrCode === 'auto' ? highestQualityCode : modeOrCode;
+    savePersistedPlayerPreferences({ qualityMode: modeOrCode });
+    const targetCode = resolvePreferredQualityCode(modeOrCode, availableQualityCodes);
     const opt = getQualityOptionByCode(targetCode, availableQualityCodes);
     const displayLabel =
       modeOrCode === 'auto'

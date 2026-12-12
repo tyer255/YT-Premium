@@ -34,6 +34,7 @@ import {
   getQualityOptionByCode,
   hasChannelUnseenNewUploads,
   isRealYouTubeId,
+  mergeChannelRecord,
   sortSubscribedCreatorsByLatestUpload,
 } from './utils/youtubeLogic';
 import {
@@ -141,6 +142,21 @@ function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] 
   return Array.from(map.values());
 }
 
+function mergeChannelsById(primary: Channel[], secondary: Channel[]): Channel[] {
+  const map = new Map<string, Channel>();
+  for (const ch of secondary) {
+    if (!ch || !ch.id) continue;
+    const prev = map.get(ch.id);
+    map.set(ch.id, prev ? mergeChannelRecord(prev, ch) : ch);
+  }
+  for (const ch of primary) {
+    if (!ch || !ch.id) continue;
+    const prev = map.get(ch.id);
+    map.set(ch.id, prev ? mergeChannelRecord(prev, ch) : ch);
+  }
+  return Array.from(map.values());
+}
+
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   const res = await fetch(url, signal ? { signal } : undefined);
   if (!res.ok) return null;
@@ -232,8 +248,17 @@ export default function App() {
   const [channelPlaylistsMap, setChannelPlaylistsMap] = useState<Record<string, ChannelPlaylist[]>>({});
   const [channelHasMoreMap, setChannelHasMoreMap] = useState<Record<string, boolean>>({});
   const [channelNextPageMap, setChannelNextPageMap] = useState<Record<string, number | null>>({});
+  const [channelHasMoreShortsMap, setChannelHasMoreShortsMap] = useState<Record<string, boolean>>({});
+  const [channelNextShortsPageMap, setChannelNextShortsPageMap] = useState<Record<string, number | null>>({});
+  const [channelVideoSort, setChannelVideoSort] = useState<'Latest' | 'Popular' | 'Oldest'>('Latest');
+  const [channelShortSort, setChannelShortSort] = useState<'Latest' | 'Popular' | 'Oldest'>('Latest');
+  const [channelSortedVideosMap, setChannelSortedVideosMap] = useState<Record<string, Video[]>>({});
+  const [channelSortedShortsMap, setChannelSortedShortsMap] = useState<Record<string, ShortItem[]>>({});
   const [isChannelLoading, setIsChannelLoading] = useState(false);
+  const [isLoadingChannelVideosSort, setIsLoadingChannelVideosSort] = useState(false);
+  const [isLoadingChannelShortsSort, setIsLoadingChannelShortsSort] = useState(false);
   const [isLoadingMoreChannelVideos, setIsLoadingMoreChannelVideos] = useState(false);
+  const [isLoadingMoreChannelShorts, setIsLoadingMoreChannelShorts] = useState(false);
 
   const [isFeedLoading, setIsFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState(false);
@@ -267,6 +292,8 @@ export default function App() {
   const activeVideoIdRef = useRef<string>(activeVideoId);
   const videoRequestSeqRef = useRef<number>(0);
   const channelRequestSeqRef = useRef<number>(0);
+  const channelVideoSortSeqRef = useRef<number>(0);
+  const channelShortSortSeqRef = useRef<number>(0);
   const searchRequestSeqRef = useRef<number>(0);
   const prefetchedSubChannelIdsRef = useRef<Set<string>>(new Set());
 
@@ -398,24 +425,29 @@ export default function App() {
       });
     }
     if (data.channel) {
-      setApiChannels((prev) => mergeById([data.channel], prev));
-      if (data.channel.hasMembership) {
-        setState((prev) => {
-          const chId = data.channel.id;
-          if (!prev.subscribedChannelsMap[chId]) return prev;
-          return {
-            ...prev,
-            subscribedChannelsMap: {
-              ...prev.subscribedChannelsMap,
-              [chId]: {
-                ...prev.subscribedChannelsMap[chId],
-                ...data.channel,
-                hasMembership: true,
-              },
-            },
-          };
-        });
-      }
+      setApiChannels((prev) => mergeChannelsById([data.channel], prev));
+      setState((prev) => {
+        const chId = data.channel.id;
+        const hasSub = Boolean(prev.subscribedChannelsMap[chId]);
+        const hasJoin = Boolean(prev.joinedChannelsMap[chId]);
+        if (!hasSub && !hasJoin) return prev;
+        const nextSubMap = { ...prev.subscribedChannelsMap };
+        const nextJoinMap = { ...prev.joinedChannelsMap };
+        if (hasSub) {
+          nextSubMap[chId] = mergeChannelRecord(nextSubMap[chId], data.channel);
+        }
+        if (hasJoin) {
+          nextJoinMap[chId] = mergeChannelRecord(nextJoinMap[chId], {
+            ...data.channel,
+            hasMembership: true,
+          });
+        }
+        return {
+          ...prev,
+          subscribedChannelsMap: nextSubMap,
+          joinedChannelsMap: nextJoinMap,
+        };
+      });
     }
     if (Array.isArray(data.memberVideos) && data.memberVideos.length > 0) {
       setApiVideos((prev) => mergeById(data.memberVideos, prev));
@@ -434,7 +466,7 @@ export default function App() {
       setApiVideos((prev) => mergeById(data.relatedVideos, prev));
     }
     if (Array.isArray(data.relatedChannels)) {
-      setApiChannels((prev) => mergeById(data.relatedChannels, prev));
+      setApiChannels((prev) => mergeChannelsById(data.relatedChannels, prev));
     }
     if (isCurrentActiveVideo && Array.isArray(data.liveChatMessages)) {
       setApiLiveChat(data.liveChatMessages);
@@ -507,7 +539,7 @@ export default function App() {
           }
         }
         if (Array.isArray(data.channels) && data.channels.length > 0) {
-          setApiChannels((prev) => mergeById(data!.channels!, prev));
+          setApiChannels((prev) => mergeChannelsById(data!.channels!, prev));
         }
         setIsFeedLoading(false);
       } catch {
@@ -542,7 +574,7 @@ export default function App() {
         setActiveShortId((prev) => prev || data!.shorts![0].id);
       }
       if (Array.isArray(data.channels) && data.channels.length > 0) {
-        setApiChannels((prev) => mergeById(data!.channels!, prev));
+        setApiChannels((prev) => mergeChannelsById(data!.channels!, prev));
       }
     })();
     return () => {
@@ -582,6 +614,11 @@ export default function App() {
       videoDetailCacheRef.current.set(targetVideoId, data);
       applyVideoDetailData(data, targetVideoId);
     })();
+
+    const watchVid = allVideos.find((v) => v.id === targetVideoId);
+    if (watchVid?.channelId && watchVid.channelId.startsWith('UC')) {
+      ensureCreatorDataLoadedInBackground(watchVid.channelId, watchVid.channelName);
+    }
 
     return () => {
       cancelled = true;
@@ -624,11 +661,12 @@ export default function App() {
   const allChannels = useMemo(() => {
     const cachedSubChannels = Object.values(state.subscribedChannelsMap || {});
     const cachedJoinedChannels = Object.values(state.joinedChannelsMap || {});
+    // Fresh live apiChannels come last so they always upgrade stale cached avatars, banners, and subscriber counts
     return deduplicateChannelsList([
-      ...apiChannels,
+      LOCAL_UPLOAD_CHANNEL,
       ...cachedSubChannels,
       ...cachedJoinedChannels,
-      LOCAL_UPLOAD_CHANNEL,
+      ...apiChannels,
     ]);
   }, [apiChannels, state.subscribedChannelsMap, state.joinedChannelsMap]);
 
@@ -858,6 +896,10 @@ export default function App() {
       existingChannel?.name || videoWithChannel?.channelName || shortWithChannel?.channelName || '';
 
     setActiveChannelId(channelId);
+    setChannelVideoSort('Latest');
+    setChannelShortSort('Latest');
+    setIsLoadingChannelVideosSort(false);
+    setIsLoadingChannelShortsSort(false);
     setActiveView('channel');
     setMobileDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -877,6 +919,8 @@ export default function App() {
             playlists?: ChannelPlaylist[];
             hasMoreVideos?: boolean;
             nextPage?: number | null;
+            hasMoreShorts?: boolean;
+            nextShortsPage?: number | null;
           }>(`/api/youtube/channel/${encodeURIComponent(channelId)}${querySuffix}`).catch(() => null);
 
           if (reqSeq !== channelRequestSeqRef.current) return;
@@ -893,25 +937,57 @@ export default function App() {
           }
 
           if (data.channel) {
+            const freshChannel = data.channel;
             const incomingChannels =
               canonicalId !== channelId
-                ? [data.channel, { ...data.channel, id: channelId }]
-                : [data.channel];
-            setApiChannels((prev) => mergeById(incomingChannels, prev));
-            if (data.channel.hasMembership) {
-              setState((prev) => {
-                const hasSub = prev.subscribedChannelsMap[canonicalId] || prev.subscribedChannelsMap[channelId];
-                if (!hasSub) return prev;
-                const nextSubMap = { ...prev.subscribedChannelsMap };
-                if (nextSubMap[canonicalId]) {
-                  nextSubMap[canonicalId] = { ...nextSubMap[canonicalId], ...data.channel, hasMembership: true };
+                ? [freshChannel, { ...freshChannel, id: channelId }]
+                : [freshChannel];
+            setApiChannels((prev) => mergeChannelsById(incomingChannels, prev));
+            setState((prev) => {
+              const hasSub = Boolean(
+                prev.subscribedChannelsMap[canonicalId] ||
+                  prev.subscribedChannelsMap[channelId] ||
+                  prev.subscribedIds.includes(canonicalId) ||
+                  prev.subscribedIds.includes(channelId)
+              );
+              const hasJoin = Boolean(
+                prev.joinedChannelsMap[canonicalId] ||
+                  prev.joinedChannelsMap[channelId] ||
+                  prev.joinedChannelIds.includes(canonicalId) ||
+                  prev.joinedChannelIds.includes(channelId)
+              );
+              if (!hasSub && !hasJoin) return prev;
+              const nextSubMap = { ...prev.subscribedChannelsMap };
+              const nextJoinMap = { ...prev.joinedChannelsMap };
+              if (hasSub) {
+                nextSubMap[canonicalId] = nextSubMap[canonicalId]
+                  ? mergeChannelRecord(nextSubMap[canonicalId], freshChannel)
+                  : freshChannel;
+                if (nextSubMap[channelId] && channelId !== canonicalId) {
+                  nextSubMap[channelId] = mergeChannelRecord(nextSubMap[channelId], {
+                    ...freshChannel,
+                    id: channelId,
+                  });
                 }
-                if (nextSubMap[channelId]) {
-                  nextSubMap[channelId] = { ...nextSubMap[channelId], ...data.channel, id: channelId, hasMembership: true };
+              }
+              if (hasJoin) {
+                nextJoinMap[canonicalId] = nextJoinMap[canonicalId]
+                  ? mergeChannelRecord(nextJoinMap[canonicalId], { ...freshChannel, hasMembership: true })
+                  : { ...freshChannel, hasMembership: true };
+                if (nextJoinMap[channelId] && channelId !== canonicalId) {
+                  nextJoinMap[channelId] = mergeChannelRecord(nextJoinMap[channelId], {
+                    ...freshChannel,
+                    id: channelId,
+                    hasMembership: true,
+                  });
                 }
-                return { ...prev, subscribedChannelsMap: nextSubMap };
-              });
-            }
+              }
+              return {
+                ...prev,
+                subscribedChannelsMap: nextSubMap,
+                joinedChannelsMap: nextJoinMap,
+              };
+            });
           }
           if (Array.isArray(data.videos)) {
             setApiVideos((prev) => mergeById(data!.videos!, prev));
@@ -954,13 +1030,23 @@ export default function App() {
           }
           setChannelHasMoreMap((prev) => ({
             ...prev,
-            [canonicalId]: Boolean(data!.hasMoreVideos),
-            [channelId]: Boolean(data!.hasMoreVideos),
+            [`${canonicalId}:Latest`]: Boolean(data!.hasMoreVideos),
+            [`${channelId}:Latest`]: Boolean(data!.hasMoreVideos),
           }));
           setChannelNextPageMap((prev) => ({
             ...prev,
-            [canonicalId]: data!.nextPage ?? (data!.hasMoreVideos ? 2 : null),
-            [channelId]: data!.nextPage ?? (data!.hasMoreVideos ? 2 : null),
+            [`${canonicalId}:Latest`]: data!.nextPage ?? (data!.hasMoreVideos ? 2 : null),
+            [`${channelId}:Latest`]: data!.nextPage ?? (data!.hasMoreVideos ? 2 : null),
+          }));
+          setChannelHasMoreShortsMap((prev) => ({
+            ...prev,
+            [`${canonicalId}:Latest`]: Boolean(data!.hasMoreShorts),
+            [`${channelId}:Latest`]: Boolean(data!.hasMoreShorts),
+          }));
+          setChannelNextShortsPageMap((prev) => ({
+            ...prev,
+            [`${canonicalId}:Latest`]: data!.nextShortsPage ?? (data!.hasMoreShorts ? 2 : null),
+            [`${channelId}:Latest`]: data!.nextShortsPage ?? (data!.hasMoreShorts ? 2 : null),
           }));
         } finally {
           if (reqSeq === channelRequestSeqRef.current) {
@@ -971,11 +1057,111 @@ export default function App() {
     }
   };
 
+  const handleChangeChannelVideoSort = (sort: 'Latest' | 'Popular' | 'Oldest') => {
+    setChannelVideoSort(sort);
+    const channelId = activeChannelId;
+    if (sort === 'Latest' || !channelId || channelId === 'ch_local') {
+      setIsLoadingChannelVideosSort(false);
+      return;
+    }
+    const sortKey = `${channelId}:${sort}`;
+    if (Array.isArray(channelSortedVideosMap[sortKey]) && channelSortedVideosMap[sortKey].length > 0) {
+      setIsLoadingChannelVideosSort(false);
+      return;
+    }
+
+    const reqSeq = ++channelVideoSortSeqRef.current;
+    setIsLoadingChannelVideosSort(true);
+    (async () => {
+      try {
+        const data = await fetchJson<{
+          videos?: Video[];
+          hasMoreVideos?: boolean;
+          nextPage?: number | null;
+        }>(
+          `/api/youtube/channel/${encodeURIComponent(channelId)}/videos?sort=${encodeURIComponent(sort)}&page=1`
+        ).catch(() => null);
+        if (reqSeq !== channelVideoSortSeqRef.current) return;
+        const fetched = Array.isArray(data?.videos) ? data!.videos! : [];
+        if (fetched.length > 0) {
+          setApiVideos((prev) => mergeById(fetched, prev));
+        }
+        setChannelSortedVideosMap((prev) => ({
+          ...prev,
+          [sortKey]: fetched,
+        }));
+        setChannelHasMoreMap((prev) => ({
+          ...prev,
+          [sortKey]: Boolean(data?.hasMoreVideos),
+        }));
+        setChannelNextPageMap((prev) => ({
+          ...prev,
+          [sortKey]: data?.nextPage ?? (data?.hasMoreVideos ? 2 : null),
+        }));
+      } finally {
+        if (reqSeq === channelVideoSortSeqRef.current) {
+          setIsLoadingChannelVideosSort(false);
+        }
+      }
+    })();
+  };
+
+  const handleChangeChannelShortSort = (sort: 'Latest' | 'Popular' | 'Oldest') => {
+    setChannelShortSort(sort);
+    const channelId = activeChannelId;
+    if (sort === 'Latest' || !channelId || channelId === 'ch_local') {
+      setIsLoadingChannelShortsSort(false);
+      return;
+    }
+    const sortKey = `${channelId}:${sort}`;
+    if (Array.isArray(channelSortedShortsMap[sortKey]) && channelSortedShortsMap[sortKey].length > 0) {
+      setIsLoadingChannelShortsSort(false);
+      return;
+    }
+
+    const reqSeq = ++channelShortSortSeqRef.current;
+    setIsLoadingChannelShortsSort(true);
+    (async () => {
+      try {
+        const data = await fetchJson<{
+          shorts?: ShortItem[];
+          hasMoreShorts?: boolean;
+          nextShortsPage?: number | null;
+        }>(
+          `/api/youtube/channel/${encodeURIComponent(channelId)}/shorts?sort=${encodeURIComponent(sort)}&page=1`
+        ).catch(() => null);
+        if (reqSeq !== channelShortSortSeqRef.current) return;
+        const fetched = Array.isArray(data?.shorts) ? data!.shorts! : [];
+        if (fetched.length > 0) {
+          setApiShorts((prev) => mergeById(fetched, prev));
+        }
+        setChannelSortedShortsMap((prev) => ({
+          ...prev,
+          [sortKey]: fetched,
+        }));
+        setChannelHasMoreShortsMap((prev) => ({
+          ...prev,
+          [sortKey]: Boolean(data?.hasMoreShorts),
+        }));
+        setChannelNextShortsPageMap((prev) => ({
+          ...prev,
+          [sortKey]: data?.nextShortsPage ?? (data?.hasMoreShorts ? 2 : null),
+        }));
+      } finally {
+        if (reqSeq === channelShortSortSeqRef.current) {
+          setIsLoadingChannelShortsSort(false);
+        }
+      }
+    })();
+  };
+
   const handleLoadMoreChannelVideos = () => {
     const channelId = activeChannelId;
-    if (!channelId || channelId === 'ch_local' || isLoadingMoreChannelVideos) return;
-    const hasMore = channelHasMoreMap[channelId];
-    const nextPage = channelNextPageMap[channelId] || 2;
+    const sort = channelVideoSort;
+    if (!channelId || channelId === 'ch_local' || isLoadingMoreChannelVideos || isLoadingChannelVideosSort) return;
+    const sortKey = `${channelId}:${sort}`;
+    const hasMore = channelHasMoreMap[sortKey];
+    const nextPage = channelNextPageMap[sortKey] || 2;
     if (!hasMore) return;
 
     setIsLoadingMoreChannelVideos(true);
@@ -985,37 +1171,120 @@ export default function App() {
           videos?: Video[];
           hasMoreVideos?: boolean;
           nextPage?: number | null;
-        }>(`/api/youtube/channel/${encodeURIComponent(channelId)}/videos?page=${nextPage}`).catch(
-          () => null
-        );
+        }>(
+          `/api/youtube/channel/${encodeURIComponent(channelId)}/videos?page=${nextPage}&sort=${encodeURIComponent(sort)}`
+        ).catch(() => null);
         if (!data || !Array.isArray(data.videos)) {
-          setChannelHasMoreMap((prev) => ({ ...prev, [channelId]: false }));
+          setChannelHasMoreMap((prev) => ({ ...prev, [sortKey]: false }));
           return;
         }
         setApiVideos((prev) => mergeById(data.videos!, prev));
-        setChannelVideosMap((prev) => {
-          const existing = prev[channelId] || [];
-          const seen = new Set(existing.map((v) => v.id));
-          const dedupedNew = data.videos!.filter((v) => {
-            if (seen.has(v.id)) return false;
-            seen.add(v.id);
-            return true;
+        if (sort === 'Latest') {
+          setChannelVideosMap((prev) => {
+            const existing = prev[channelId] || [];
+            const seen = new Set(existing.map((v) => v.id));
+            const dedupedNew = data.videos!.filter((v) => {
+              if (seen.has(v.id)) return false;
+              seen.add(v.id);
+              return true;
+            });
+            return {
+              ...prev,
+              [channelId]: [...existing, ...dedupedNew],
+            };
           });
-          return {
-            ...prev,
-            [channelId]: [...existing, ...dedupedNew],
-          };
-        });
+        } else {
+          setChannelSortedVideosMap((prev) => {
+            const existing = prev[sortKey] || [];
+            const seen = new Set(existing.map((v) => v.id));
+            const dedupedNew = data.videos!.filter((v) => {
+              if (seen.has(v.id)) return false;
+              seen.add(v.id);
+              return true;
+            });
+            return {
+              ...prev,
+              [sortKey]: [...existing, ...dedupedNew],
+            };
+          });
+        }
         setChannelHasMoreMap((prev) => ({
           ...prev,
-          [channelId]: Boolean(data.hasMoreVideos),
+          [sortKey]: Boolean(data.hasMoreVideos),
         }));
         setChannelNextPageMap((prev) => ({
           ...prev,
-          [channelId]: data.nextPage ?? null,
+          [sortKey]: data.nextPage ?? null,
         }));
       } finally {
         setIsLoadingMoreChannelVideos(false);
+      }
+    })();
+  };
+
+  const handleLoadMoreChannelShorts = () => {
+    const channelId = activeChannelId;
+    const sort = channelShortSort;
+    if (!channelId || channelId === 'ch_local' || isLoadingMoreChannelShorts || isLoadingChannelShortsSort) return;
+    const sortKey = `${channelId}:${sort}`;
+    const hasMore = channelHasMoreShortsMap[sortKey];
+    const nextPage = channelNextShortsPageMap[sortKey] || 2;
+    if (!hasMore) return;
+
+    setIsLoadingMoreChannelShorts(true);
+    (async () => {
+      try {
+        const data = await fetchJson<{
+          shorts?: ShortItem[];
+          hasMoreShorts?: boolean;
+          nextShortsPage?: number | null;
+        }>(
+          `/api/youtube/channel/${encodeURIComponent(channelId)}/shorts?page=${nextPage}&sort=${encodeURIComponent(sort)}`
+        ).catch(() => null);
+        if (!data || !Array.isArray(data.shorts)) {
+          setChannelHasMoreShortsMap((prev) => ({ ...prev, [sortKey]: false }));
+          return;
+        }
+        setApiShorts((prev) => mergeById(data.shorts!, prev));
+        if (sort === 'Latest') {
+          setChannelShortsMap((prev) => {
+            const existing = prev[channelId] || [];
+            const seen = new Set(existing.map((s) => s.id));
+            const dedupedNew = data.shorts!.filter((s) => {
+              if (seen.has(s.id)) return false;
+              seen.add(s.id);
+              return true;
+            });
+            return {
+              ...prev,
+              [channelId]: [...existing, ...dedupedNew],
+            };
+          });
+        } else {
+          setChannelSortedShortsMap((prev) => {
+            const existing = prev[sortKey] || [];
+            const seen = new Set(existing.map((s) => s.id));
+            const dedupedNew = data.shorts!.filter((s) => {
+              if (seen.has(s.id)) return false;
+              seen.add(s.id);
+              return true;
+            });
+            return {
+              ...prev,
+              [sortKey]: [...existing, ...dedupedNew],
+            };
+          });
+        }
+        setChannelHasMoreShortsMap((prev) => ({
+          ...prev,
+          [sortKey]: Boolean(data.hasMoreShorts),
+        }));
+        setChannelNextShortsPageMap((prev) => ({
+          ...prev,
+          [sortKey]: data.nextShortsPage ?? null,
+        }));
+      } finally {
+        setIsLoadingMoreChannelShorts(false);
       }
     })();
   };
@@ -1072,12 +1341,12 @@ export default function App() {
             setApiSearchResults(data.videos);
             setApiVideos((prev) => mergeById(data!.videos!, prev));
           }
+          if (Array.isArray(data.channels)) {
+            setApiChannels((prev) => mergeChannelsById(data!.channels!, prev));
+          }
           if (Array.isArray(data.matchedChannels)) {
             setApiSearchChannels(data.matchedChannels);
-            setApiChannels((prev) => mergeById(data!.matchedChannels!, prev));
-          }
-          if (Array.isArray(data.channels)) {
-            setApiChannels((prev) => mergeById(data!.channels!, prev));
+            setApiChannels((prev) => mergeChannelsById(data!.matchedChannels!, prev));
           }
         }
       } finally {
@@ -1129,15 +1398,23 @@ export default function App() {
       }>(`/api/youtube/channel/${encodeURIComponent(channelId)}${querySuffix}`).catch(() => null);
       if (!data) return;
       if (data.channel) {
-        setApiChannels((prev) => mergeById([data.channel!], prev));
+        setApiChannels((prev) => mergeChannelsById([data.channel!], prev));
         setState((prev) => {
           const nextSubMap = { ...prev.subscribedChannelsMap };
           const nextJoinMap = { ...prev.joinedChannelsMap };
           if (prev.subscribedIds.includes(channelId) || nextSubMap[channelId]) {
-            nextSubMap[channelId] = { ...data.channel!, id: channelId };
+            nextSubMap[channelId] = nextSubMap[channelId]
+              ? mergeChannelRecord(nextSubMap[channelId], { ...data.channel!, id: channelId })
+              : { ...data.channel!, id: channelId };
           }
           if (prev.joinedChannelIds.includes(channelId) || nextJoinMap[channelId]) {
-            nextJoinMap[channelId] = { ...data.channel!, id: channelId, hasMembership: true };
+            nextJoinMap[channelId] = nextJoinMap[channelId]
+              ? mergeChannelRecord(nextJoinMap[channelId], {
+                  ...data.channel!,
+                  id: channelId,
+                  hasMembership: true,
+                })
+              : { ...data.channel!, id: channelId, hasMembership: true };
           }
           return {
             ...prev,
@@ -2030,6 +2307,8 @@ export default function App() {
               matchedChannels={apiSearchChannels}
               subscribedChannelIds={state.subscribedIds}
               onToggleSubscribe={handleToggleSubscribe}
+              joinedChannelIds={state.joinedChannelIds}
+              onOpenMembership={(channelId) => setMembershipChannelId(channelId)}
               isSearching={isSearching}
               onBack={handleGoBack}
               backLabel={getBackLabelForView(viewHistory[viewHistory.length - 1]?.view)}
@@ -2038,40 +2317,81 @@ export default function App() {
             />
           )}
 
-          {activeView === 'channel' && (
-            <ChannelView
-              channel={currentProfileChannel}
-              videos={
-                channelVideosMap[currentProfileChannel.id]
-                  ? channelVideosMap[currentProfileChannel.id].filter((v) => !hiddenVideoIds.includes(v.id))
-                  : visibleVideos
-              }
-              shorts={channelShortsMap[currentProfileChannel.id] || allShorts}
-              liveVideos={channelLiveMap[currentProfileChannel.id] || []}
-              memberVideos={
-                (channelMemberVideosMap[currentProfileChannel.id] || []).filter(
-                  (v) => !hiddenVideoIds.includes(v.id)
-                )
-              }
-              playlists={channelPlaylistsMap[currentProfileChannel.id] || []}
-              hasMoreVideos={Boolean(channelHasMoreMap[currentProfileChannel.id])}
-              isLoadingChannel={isChannelLoading}
-              isLoadingMoreVideos={isLoadingMoreChannelVideos}
-              onLoadMoreVideos={handleLoadMoreChannelVideos}
-              isSubscribed={state.subscribedIds.includes(currentProfileChannel.id)}
-              notificationPref={state.notificationPrefs[currentProfileChannel.id] || 'personalized'}
-              onToggleSubscribe={handleToggleSubscribe}
-              onChangeNotificationPref={handleChangeNotificationPref}
-              isMember={state.joinedChannelIds.includes(currentProfileChannel.id)}
-              onOpenMembership={(channelId) => setMembershipChannelId(channelId)}
-              onOpenMembershipCreator={handleOpenMembershipCreator}
-              onOpenShort={handleOpenShort}
-              onBack={handleGoBack}
-              backLabel={getBackLabelForView(viewHistory[viewHistory.length - 1]?.view)}
-              onGoHome={() => navigateTo('home')}
-              handlers={sharedCardHandlers}
-            />
-          )}
+          {activeView === 'channel' && (() => {
+            const latestChVideos = channelVideosMap[currentProfileChannel.id]
+              ? channelVideosMap[currentProfileChannel.id].filter((v) => !hiddenVideoIds.includes(v.id))
+              : visibleVideos.filter(
+                  (v) =>
+                    v.channelId === currentProfileChannel.id ||
+                    (currentProfileChannel.name &&
+                      currentProfileChannel.name !== 'YouTube Creator' &&
+                      v.channelName &&
+                      v.channelName.toLowerCase() === currentProfileChannel.name.toLowerCase())
+                );
+            const activeChVideos =
+              channelVideoSort === 'Latest'
+                ? latestChVideos
+                : (channelSortedVideosMap[`${currentProfileChannel.id}:${channelVideoSort}`] || []).filter(
+                    (v) => !hiddenVideoIds.includes(v.id)
+                  );
+            const latestChShorts =
+              channelShortsMap[currentProfileChannel.id] ||
+              allShorts.filter((s) => s.channelId === currentProfileChannel.id);
+            const activeChShorts =
+              channelShortSort === 'Latest'
+                ? latestChShorts
+                : channelSortedShortsMap[`${currentProfileChannel.id}:${channelShortSort}`] || [];
+
+            return (
+              <ChannelView
+                channel={currentProfileChannel}
+                videos={activeChVideos}
+                latestVideos={latestChVideos}
+                shorts={activeChShorts}
+                latestShorts={latestChShorts}
+                liveVideos={channelLiveMap[currentProfileChannel.id] || []}
+                memberVideos={
+                  (channelMemberVideosMap[currentProfileChannel.id] || []).filter(
+                    (v) => !hiddenVideoIds.includes(v.id)
+                  )
+                }
+                playlists={channelPlaylistsMap[currentProfileChannel.id] || []}
+                videoSort={channelVideoSort}
+                shortSort={channelShortSort}
+                onChangeVideoSort={handleChangeChannelVideoSort}
+                onChangeShortSort={handleChangeChannelShortSort}
+                hasMoreVideos={Boolean(
+                  channelHasMoreMap[`${currentProfileChannel.id}:${channelVideoSort}`]
+                )}
+                hasMoreShorts={Boolean(
+                  channelHasMoreShortsMap[`${currentProfileChannel.id}:${channelShortSort}`]
+                )}
+                hasMoreLatestVideos={Boolean(channelHasMoreMap[`${currentProfileChannel.id}:Latest`])}
+                hasMoreLatestShorts={Boolean(
+                  channelHasMoreShortsMap[`${currentProfileChannel.id}:Latest`]
+                )}
+                isLoadingChannel={isChannelLoading}
+                isLoadingVideosSort={isLoadingChannelVideosSort}
+                isLoadingShortsSort={isLoadingChannelShortsSort}
+                isLoadingMoreVideos={isLoadingMoreChannelVideos}
+                isLoadingMoreShorts={isLoadingMoreChannelShorts}
+                onLoadMoreVideos={handleLoadMoreChannelVideos}
+                onLoadMoreShorts={handleLoadMoreChannelShorts}
+                isSubscribed={state.subscribedIds.includes(currentProfileChannel.id)}
+                notificationPref={state.notificationPrefs[currentProfileChannel.id] || 'personalized'}
+                onToggleSubscribe={handleToggleSubscribe}
+                onChangeNotificationPref={handleChangeNotificationPref}
+                isMember={state.joinedChannelIds.includes(currentProfileChannel.id)}
+                onOpenMembership={(channelId) => setMembershipChannelId(channelId)}
+                onOpenMembershipCreator={handleOpenMembershipCreator}
+                onOpenShort={handleOpenShort}
+                onBack={handleGoBack}
+                backLabel={getBackLabelForView(viewHistory[viewHistory.length - 1]?.view)}
+                onGoHome={() => navigateTo('home')}
+                handlers={sharedCardHandlers}
+              />
+            );
+          })()}
 
           {activeView === 'settings' && (
             <SettingsView

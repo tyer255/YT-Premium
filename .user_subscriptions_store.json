@@ -134,5 +134,413 @@
     "viewedVideoIds": [],
     "acknowledgedChannelAt": {},
     "updatedAt": 1794848839121
+  },
+  "local_device": {
+    "accountId": "local_device",
+    "subscribedIds": [
+      "UCX6OQ3DkcsbYNE6H8uQQuVA",
+      "UC0IWRLai-BAwci_e9MylNGw"
+    ],
+    "subscribedChannelsMap": {
+      "UCXuqSBlHAE6Xw-yeJA0Tunw": {
+        "id": "UCXuqSBlHAE6Xw-yeJA0Tunw",
+        "name": "Linus Tech Tips",
+        "handle": "@LinusTechTips",
+        "verified": true,
+        "subscribers": 16900000,
+        "avatarUrl": "https://yt3.googleusercontent.com/gnvYLhXy8FAlPXZ2RTrkrgj-5kyt0vdE2FUGVOiKGdEZIa-wN5A-7nwZBlWJLzUMmoh1NWAU=s900-c-k-c0x00ffffff-no-rj",
+        "bannerUrl": "https://yt3.googleusercontent.com/U_7GWetO6k4sq3pAkbFEIIWzZLKcIJlGJqNz6NQAhgqF6DVD5pllwWF6trSUWEIRn4MkhNlhy9Y=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "avatarBg": "#0f172a",
+        "avatarText": "LT",
+        "avatarAccent": "#38bdf8",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "Linus Tech Tips is a passionate team of \"professionally curious\" experts in consumer technology and video production who aim to educate and entertain.\n\nSponsorship Inquiries: partnerships@linusmediagroup.com",
+        "joinedDate": "Joined Nov 25, 2008",
+        "totalViews": "10,012,335,497 views",
+        "videoCountText": "7,993 videos",
+        "country": "Canada",
+        "canonicalUrl": "http://www.youtube.com/@LinusTechTips",
+        "links": [
+          {
+            "title": "lttstore.com",
+            "url": "lttstore.com"
+          },
+          {
+            "title": "Floatplane",
+            "url": "floatplane.com/ltt"
+          },
+          {
+            "title": "Labs",
+            "url": "lttlabs.com"
+          },
+          {
+            "title": "Twitter",
+            "url": "twitter.com/LinusTech"
+          },
+          {
+            "title": "Facebook",
+            "url": "facebook.com/LinusTech"
+          },
+          {
+            "title": "TikTok",
+            "url": "tiktok.com/@linustech"
+          },
+          {
+            "title": "Instagram",
+            "url": "instagram.com/linustech"
+          }
+        ],
+        "hasMembership": true
+      },
+      "UC0IWRLai-BAwci_e9MylNGw": {
+        "id": "UC0IWRLai-BAwci_e9MylNGw",
+        "name": "CarryisLive",
+        "handle": "@CarryisLive",
+        "verified": true,
+        "subscribers": 12900000,
+        "avatarUrl": "https://yt3.googleusercontent.com/ytc/AIdro_m-ZGYEhrhbHr9wR202q4kf33QEh8vB7uI9ZDf8hjwYal4=s900-c-k-c0x00ffffff-no-rj",
+        "bannerUrl": "https://yt3.googleusercontent.com/Jg9qubDkaTakrckUvdtMRVoZru8hptMCOJ-4fxWigc2A--B7EpCEgpWSD4Sxbx25m2uMrTiq=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "avatarBg": "#1e293b",
+        "avatarText": "C",
+        "avatarAccent": "#f43f5e",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "You already Know me....On this channel I do Livestream while Playing Games , Vlogs , BTS of our shoots & chilling with you guys.\n\nCarryMinati Channel► https://www.youtube.com/user/AddictedA1\n\nFor Business related queries: workforcarry@gmail.com\n\nInstagram► https://www.instagram.com/carryminati/\nFacebook ► https://www.facebook.com/CarryDeol/\nSnapchat► heyAjey\nTwitter ► https://twitter.com/CarryMinati\nKick▶ https://kick.com/carryminati\nDiscord▶ https://discord.gg/Carryislive\n\nDISCLAIMER: Please don't go out of your way to  or hate on anyone I talk about in my videos, this channel is to entertain people and I usually focus on joking about what the people are doing in general & not the individual themselves, please don't go spreading hate it's all for laughs. For detailed disclaimer please refer to the below link.\nhttps://bit.ly/3iRKHH8",
+        "joinedDate": "Joined Jan 8, 2017",
+        "totalViews": "2,370,367,991 views",
+        "videoCountText": "1,519 videos",
+        "country": "India",
+        "canonicalUrl": "http://www.youtube.com/@CarryisLive",
+        "links": [
+          {
+            "title": "Instagram",
+            "url": "instagram.com/carryminati"
+          },
+          {
+            "title": "Twitter",
+            "url": "twitter.com/CarryMinati"
+          },
+          {
+            "title": "Facebook",
+            "url": "facebook.com/CarryDeol"
+          },
+          {
+            "title": "Discord",
+            "url": "discord.gg/Carryislive"
+          }
+        ],
+        "hasMembership": true
+      },
+      "UCfLuT3JwLx8rvHjHfTymekw": {
+        "id": "UCfLuT3JwLx8rvHjHfTymekw",
+        "name": "Triggered Insaan",
+        "handle": "@triggeredinsaan",
+        "verified": true,
+        "subscribers": 27000000,
+        "avatarUrl": "https://yt3.googleusercontent.com/ytc/AIdro_kcOOmIW7xVRIyEyDfZNLz2N2QF4h2shl3NL04oS365WvA=s900-c-k-c0x00ffffff-no-rj",
+        "bannerUrl": "https://yt3.googleusercontent.com/skdCu6yXUs0_kAxaI8hZTxONK_oo84o4PoUx0CnPLc39TMzUgUiXyHO5C6EY6syFGyxT0_sGh-Q=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "avatarBg": "#7c2d12",
+        "avatarText": "TI",
+        "avatarAccent": "#f97316",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "A meme who laughs at memes :)\n\nBusiness inquiries: work.triggeredinsaan@gmail.com\n\nThanks For Reading :)\n\nDigitally Managed by - Ms Digital Media",
+        "joinedDate": "Joined Jul 17, 2014",
+        "totalViews": "5,419,343,657 views",
+        "videoCountText": "375 videos",
+        "country": "India",
+        "canonicalUrl": "http://www.youtube.com/@triggeredinsaan",
+        "links": [
+          {
+            "title": "Instagram",
+            "url": "instagram.com/triggeredinsaan"
+          },
+          {
+            "title": "Spotify",
+            "url": "open.spotify.com/show/6wUJkXMlCHsqCY1WAtwsm1?si=6ceeafb070124954"
+          },
+          {
+            "title": "Facebook",
+            "url": "facebook.com/realtriggeredinsaan"
+          },
+          {
+            "title": "Twitter",
+            "url": "twitter.com/triggeredinsaan"
+          },
+          {
+            "title": "Discord",
+            "url": "discord.gg/liveinsaan"
+          }
+        ],
+        "hasMembership": true
+      },
+      "UCX6OQ3DkcsbYNE6H8uQQuVA": {
+        "id": "UCX6OQ3DkcsbYNE6H8uQQuVA",
+        "name": "MrBeast",
+        "handle": "@MrBeast",
+        "verified": true,
+        "subscribers": 529000000,
+        "avatarUrl": "https://yt3.googleusercontent.com/nxYrc_1_2f77DoBadyxMTmv7ZpRZapHR5jbuYe7PlPd5cIRJxtNNEYyOC0ZsxaDyJJzXrnJiuDE=s900-c-k-c0x00ffffff-no-rj",
+        "avatarBg": "#18181b",
+        "avatarText": "M",
+        "avatarAccent": "#ef4444",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "SUBSCRIBE FOR A COOKIE!\nNew MrBeast or MrBeast Gaming video every single Saturday at noon eastern time!\nAccomplishments:\n- Raised $20,000,000 To Plant 20,000,000 Trees\n- Removed 30,000,000 pounds of trash from the ocean\n- Helped 2,000 people walk again\n- Helped 1,000 blind people see\n- Helped 1,000 deaf people hear\n- Built wells in Africa\n- Built and gave away 100 houses\n- Adopted every dog in a shelter (twice)\n- Given millions to charity\n- Started my own snack company Feastables\n- Started my own software company Viewstats\n- Gave away a private island (twice)\n- Gave away 1 million meals\n- I counted to 100k\n- Ran a marathon in the world's largest shoes\n- Survived 50 hours in Antarctica\n- Recreated Squid Game in real life\n- Created the largest competition show with 1000 people (Beast Games)\n- Gave $5,000,000 to one person\n- Raised $40,000,000 To Bring Clean Water To Millions Of People\n- Granted 100+ Dream Wishes for Kids Fighting Cancer\n- Gave Away Another $5,000,000 On Beast Games S2",
+        "joinedDate": "Joined Feb 20, 2012",
+        "totalViews": "149,373,801,547 views",
+        "hasMembership": true,
+        "bannerUrl": "https://yt3.googleusercontent.com/mHMO_eEMp0dPvh0ADwXhPXNYb_GnjSVsLI8biqF1CpxT8OPl7izhNQsDPD3JHhd5y5Mg9GrP=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "videoCountText": "1,020 videos",
+        "country": "United States",
+        "canonicalUrl": "http://www.youtube.com/@MrBeast",
+        "links": [
+          {
+            "title": "Follow",
+            "url": "instagram.com/mrbeast"
+          },
+          {
+            "title": "Twitter",
+            "url": "twitter.com/MrBeast"
+          },
+          {
+            "title": "Facebook",
+            "url": "facebook.com/mrbeast"
+          }
+        ]
+      }
+    },
+    "notificationPrefs": {
+      "UCXuqSBlHAE6Xw-yeJA0Tunw": "all",
+      "UCfLuT3JwLx8rvHjHfTymekw": "personalized",
+      "UCX6OQ3DkcsbYNE6H8uQQuVA": "personalized"
+    },
+    "joinedChannelIds": [
+      "UCKrXlieQcrc4POpG796y18A",
+      "UC-CSyyi47VX1lD9zyeABW3w",
+      "UC0IWRLai-BAwci_e9MylNGw"
+    ],
+    "joinedChannelsMap": {
+      "UCXuqSBlHAE6Xw-yeJA0Tunw": {
+        "id": "UCXuqSBlHAE6Xw-yeJA0Tunw",
+        "name": "Linus Tech Tips",
+        "handle": "@LinusTechTips",
+        "verified": true,
+        "subscribers": 16900000,
+        "avatarUrl": "https://yt3.googleusercontent.com/gnvYLhXy8FAlPXZ2RTrkrgj-5kyt0vdE2FUGVOiKGdEZIa-wN5A-7nwZBlWJLzUMmoh1NWAU=s900-c-k-c0x00ffffff-no-rj",
+        "bannerUrl": "https://yt3.googleusercontent.com/U_7GWetO6k4sq3pAkbFEIIWzZLKcIJlGJqNz6NQAhgqF6DVD5pllwWF6trSUWEIRn4MkhNlhy9Y=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "avatarBg": "#0f172a",
+        "avatarText": "LT",
+        "avatarAccent": "#38bdf8",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "Linus Tech Tips is a passionate team of \"professionally curious\" experts in consumer technology and video production who aim to educate and entertain.\n\nSponsorship Inquiries: partnerships@linusmediagroup.com",
+        "joinedDate": "Joined Nov 25, 2008",
+        "totalViews": "10,012,335,497 views",
+        "videoCountText": "7,993 videos",
+        "country": "Canada",
+        "canonicalUrl": "http://www.youtube.com/@LinusTechTips",
+        "links": [
+          {
+            "title": "lttstore.com",
+            "url": "lttstore.com"
+          },
+          {
+            "title": "Floatplane",
+            "url": "floatplane.com/ltt"
+          },
+          {
+            "title": "Labs",
+            "url": "lttlabs.com"
+          },
+          {
+            "title": "Twitter",
+            "url": "twitter.com/LinusTech"
+          },
+          {
+            "title": "Facebook",
+            "url": "facebook.com/LinusTech"
+          },
+          {
+            "title": "TikTok",
+            "url": "tiktok.com/@linustech"
+          },
+          {
+            "title": "Instagram",
+            "url": "instagram.com/linustech"
+          }
+        ],
+        "hasMembership": true
+      },
+      "UC0IWRLai-BAwci_e9MylNGw": {
+        "id": "UC0IWRLai-BAwci_e9MylNGw",
+        "name": "CarryisLive",
+        "handle": "@CarryisLive",
+        "verified": true,
+        "subscribers": 12900000,
+        "avatarUrl": "https://yt3.googleusercontent.com/ytc/AIdro_m-ZGYEhrhbHr9wR202q4kf33QEh8vB7uI9ZDf8hjwYal4=s900-c-k-c0x00ffffff-no-rj",
+        "bannerUrl": "https://yt3.googleusercontent.com/Jg9qubDkaTakrckUvdtMRVoZru8hptMCOJ-4fxWigc2A--B7EpCEgpWSD4Sxbx25m2uMrTiq=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "avatarBg": "#1e293b",
+        "avatarText": "C",
+        "avatarAccent": "#f43f5e",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "You already Know me....On this channel I do Livestream while Playing Games , Vlogs , BTS of our shoots & chilling with you guys.\n\nCarryMinati Channel► https://www.youtube.com/user/AddictedA1\n\nFor Business related queries: workforcarry@gmail.com\n\nInstagram► https://www.instagram.com/carryminati/\nFacebook ► https://www.facebook.com/CarryDeol/\nSnapchat► heyAjey\nTwitter ► https://twitter.com/CarryMinati\nKick▶ https://kick.com/carryminati\nDiscord▶ https://discord.gg/Carryislive\n\nDISCLAIMER: Please don't go out of your way to  or hate on anyone I talk about in my videos, this channel is to entertain people and I usually focus on joking about what the people are doing in general & not the individual themselves, please don't go spreading hate it's all for laughs. For detailed disclaimer please refer to the below link.\nhttps://bit.ly/3iRKHH8",
+        "joinedDate": "Joined Jan 8, 2017",
+        "totalViews": "2,370,367,991 views",
+        "videoCountText": "1,519 videos",
+        "country": "India",
+        "canonicalUrl": "http://www.youtube.com/@CarryisLive",
+        "links": [
+          {
+            "title": "Instagram",
+            "url": "instagram.com/carryminati"
+          },
+          {
+            "title": "Twitter",
+            "url": "twitter.com/CarryMinati"
+          },
+          {
+            "title": "Facebook",
+            "url": "facebook.com/CarryDeol"
+          },
+          {
+            "title": "Discord",
+            "url": "discord.gg/Carryislive"
+          }
+        ],
+        "hasMembership": true
+      },
+      "UC-CSyyi47VX1lD9zyeABW3w": {
+        "id": "UC-CSyyi47VX1lD9zyeABW3w",
+        "name": "Dhruv Rathee",
+        "handle": "@dhruvrathee",
+        "verified": true,
+        "subscribers": 33400000,
+        "avatarUrl": "https://yt3.googleusercontent.com/ATJuCH36wHPiFwumVBm423ouLVGQtq2pkPMOlSCclqqXErazOWyl4n07MRmbFnSJTL5P02Fq=s900-c-k-c0x00ffffff-no-rj",
+        "bannerUrl": "https://yt3.googleusercontent.com/IQ9MF4Xn0WirFWDSYYz5qNAmor3QXjZh1w5CjHMgEo5kHR104DVD_nQEt0c-3iFosTNhpwaN_w=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "avatarBg": "#1e293b",
+        "avatarText": "DR",
+        "avatarAccent": "#f43f5e",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "I love breaking down complex issues in simple words. \n\nLearning, Awareness and Education is the purpose of this channel. Dhruv Rathee is a Youtube educator whose expertise lies in doing simplified and objective explainers of complex topics. Educate yourself on important things which matter in your life and learn how you can make the world a better place for yourself and for everyone else! \n\nBe the change you want to see. Join in by clicking the Subscribe button! :)\n\nBuyhatke link below 👇",
+        "joinedDate": "Joined Jan 7, 2013",
+        "totalViews": "6,646,349,313 views",
+        "videoCountText": "810 videos",
+        "country": "Germany",
+        "canonicalUrl": "http://www.youtube.com/@dhruvrathee",
+        "links": [
+          {
+            "title": "My Premium Courses",
+            "url": "academy.dhruvrathee.com/home"
+          },
+          {
+            "title": "AI Fiesta",
+            "url": "aifiesta.ai"
+          },
+          {
+            "title": "Instagram",
+            "url": "instagram.com/dhruvrathee"
+          },
+          {
+            "title": "Facebook",
+            "url": "facebook.com/DhruvRatheePage"
+          },
+          {
+            "title": "Twitter",
+            "url": "twitter.com/dhruv_rathee"
+          },
+          {
+            "title": "Whatsapp Channel",
+            "url": "whatsapp.com/channel/0029Va7VFTRH5JLr9A5juL3J"
+          }
+        ],
+        "hasMembership": true
+      },
+      "UCKrXlieQcrc4POpG796y18A": {
+        "id": "UCKrXlieQcrc4POpG796y18A",
+        "name": "heyB7-2.O",
+        "handle": "@heyB7-2.O",
+        "verified": true,
+        "subscribers": 17300,
+        "avatarUrl": "https://yt3.googleusercontent.com/O75YcKZ1CVleh528aPvEwvlSl8FTFeDDeRRn7EVuAa7lnDNcBArmi2ZnSK5R9b5SNliOj9UH-LM=s900-c-k-c0x00ffffff-no-rj",
+        "bannerUrl": "https://yt3.googleusercontent.com/25sX3p5NsmwD7ZJKyYfbp5tBV3ZcXXPy2Nji5V0gI0DvYfzFd51jWVAhStJcWKgTTnDNwt8ivg=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "avatarBg": "#312e81",
+        "avatarText": "H",
+        "avatarAccent": "#818cf8",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "And Mand ka Tola Jisne Subscribe ni kia vo.....\nDaily Live On heyB7 second channel..\nVideos m bakchodi tgdi hogi to kaan m buds thus ke dekh..\n🎭 Random Strangers\n😂 Unlimited Bakchodi\n🔥 Savage Reactions\n💀 Weird & Unexpected Moments\n🤣 Full Time Entertainment\nSubscribe and join the madness! \n.\nFor business/collaboration: Gmail -bhuvankushwah6396@gmail.com",
+        "joinedDate": "Joined May 5, 2023",
+        "totalViews": "6,222,978 views",
+        "videoCountText": "193 videos",
+        "country": "India",
+        "canonicalUrl": "http://www.youtube.com/@heyB7-2.O",
+        "links": [
+          {
+            "title": "GC Link",
+            "url": "ig.me/j/AbYluYtAnnL7-buH"
+          },
+          {
+            "title": "Main Channel",
+            "url": "youtube.com/@_heyb7?si=XwRHY0y1fSJywEjc"
+          },
+          {
+            "title": "Kick",
+            "url": "kick.com/pb7live"
+          }
+        ],
+        "hasMembership": true
+      },
+      "UCX6OQ3DkcsbYNE6H8uQQuVA": {
+        "id": "UCX6OQ3DkcsbYNE6H8uQQuVA",
+        "name": "MrBeast",
+        "handle": "@MrBeast",
+        "verified": true,
+        "subscribers": 529000000,
+        "avatarUrl": "https://yt3.googleusercontent.com/nxYrc_1_2f77DoBadyxMTmv7ZpRZapHR5jbuYe7PlPd5cIRJxtNNEYyOC0ZsxaDyJJzXrnJiuDE=s900-c-k-c0x00ffffff-no-rj",
+        "avatarBg": "#18181b",
+        "avatarText": "M",
+        "avatarAccent": "#ef4444",
+        "bannerGradient": "from-zinc-900 via-slate-800 to-neutral-900",
+        "description": "SUBSCRIBE FOR A COOKIE!\nNew MrBeast or MrBeast Gaming video every single Saturday at noon eastern time!\nAccomplishments:\n- Raised $20,000,000 To Plant 20,000,000 Trees\n- Removed 30,000,000 pounds of trash from the ocean\n- Helped 2,000 people walk again\n- Helped 1,000 blind people see\n- Helped 1,000 deaf people hear\n- Built wells in Africa\n- Built and gave away 100 houses\n- Adopted every dog in a shelter (twice)\n- Given millions to charity\n- Started my own snack company Feastables\n- Started my own software company Viewstats\n- Gave away a private island (twice)\n- Gave away 1 million meals\n- I counted to 100k\n- Ran a marathon in the world's largest shoes\n- Survived 50 hours in Antarctica\n- Recreated Squid Game in real life\n- Created the largest competition show with 1000 people (Beast Games)\n- Gave $5,000,000 to one person\n- Raised $40,000,000 To Bring Clean Water To Millions Of People\n- Granted 100+ Dream Wishes for Kids Fighting Cancer\n- Gave Away Another $5,000,000 On Beast Games S2",
+        "joinedDate": "Joined Feb 20, 2012",
+        "totalViews": "149,373,801,547 views",
+        "hasMembership": true,
+        "bannerUrl": "https://yt3.googleusercontent.com/mHMO_eEMp0dPvh0ADwXhPXNYb_GnjSVsLI8biqF1CpxT8OPl7izhNQsDPD3JHhd5y5Mg9GrP=w2560-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj",
+        "videoCountText": "1,020 videos",
+        "country": "United States",
+        "canonicalUrl": "http://www.youtube.com/@MrBeast",
+        "links": [
+          {
+            "title": "Follow",
+            "url": "instagram.com/mrbeast"
+          },
+          {
+            "title": "Twitter",
+            "url": "twitter.com/MrBeast"
+          },
+          {
+            "title": "Facebook",
+            "url": "facebook.com/mrbeast"
+          }
+        ]
+      }
+    },
+    "joinedTierMap": {
+      "UC-CSyyi47VX1lD9zyeABW3w": "Member",
+      "UCKrXlieQcrc4POpG796y18A": "Member"
+    },
+    "viewedVideoIds": [
+      "6er5oSPUGOI",
+      "gVWg43uXQ_Y",
+      "6E4NOMSz560",
+      "abhuAYtmk58",
+      "tg2MwT5FPdY",
+      "JUZja7hoT9I",
+      "Qx67oy00FO8",
+      "q6fgVVmdpgY",
+      "nMz1w9t8lWw",
+      "SSl2ynqJ4dw",
+      "hUlNjj34agY"
+    ],
+    "acknowledgedChannelAt": {
+      "UCXuqSBlHAE6Xw-yeJA0Tunw": 1794848840821
+    },
+    "updatedAt": 1796538931483
   }
 }

@@ -80,6 +80,200 @@ export function normalizeMediaUrl(url: string | undefined | null): string | unde
   return trimmed;
 }
 
+export function estimateImageUrlResolution(url: string | undefined | null): number {
+  if (!url || typeof url !== 'string') return 0;
+  const sMatch = url.match(/[=/?&_-]s(\d{2,4})(?:[-/?&#]|$)/i);
+  if (sMatch) return Number.parseInt(sMatch[1], 10) || 0;
+  const wMatch = url.match(/[=/?&_-]w(\d{2,4})(?:[-/?&#]|$)/i);
+  if (wMatch) return Number.parseInt(wMatch[1], 10) || 0;
+  if (/maxresdefault/i.test(url)) return 1280;
+  if (/sddefault/i.test(url)) return 640;
+  if (/hq720/i.test(url)) return 720;
+  if (/hqdefault/i.test(url)) return 480;
+  return 100;
+}
+
+export function pickBestMediaImageUrl(...sources: any[]): string | undefined {
+  let bestUrl: string | undefined;
+  let bestScore = -1;
+
+  const consider = (rawUrl: any, width?: any, height?: any) => {
+    const normalized = normalizeMediaUrl(typeof rawUrl === 'string' ? rawUrl : undefined);
+    if (!normalized) return;
+    const explicitW = typeof width === 'number' && Number.isFinite(width) ? width : 0;
+    const explicitH = typeof height === 'number' && Number.isFinite(height) ? height : 0;
+    const score = Math.max(explicitW, explicitH, estimateImageUrlResolution(normalized));
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = normalized;
+    }
+  };
+
+  const inspect = (src: any) => {
+    if (!src) return;
+    if (typeof src === 'string') {
+      consider(src);
+      return;
+    }
+    if (Array.isArray(src)) {
+      for (const item of src) {
+        if (typeof item === 'string') {
+          consider(item);
+        } else if (item && typeof item === 'object') {
+          consider(item.url || item.src, item.width, item.height);
+        }
+      }
+      return;
+    }
+    if (typeof src === 'object') {
+      if (typeof src.url === 'string') {
+        consider(src.url, src.width, src.height);
+      }
+      if (Array.isArray(src.sources)) inspect(src.sources);
+      if (Array.isArray(src.thumbnails)) inspect(src.thumbnails);
+      if (Array.isArray(src.image)) inspect(src.image);
+      else if (src.image && typeof src.image === 'object') inspect(src.image);
+    }
+  };
+
+  for (const s of sources) {
+    inspect(s);
+  }
+
+  return bestUrl;
+}
+
+export function extractChannelHeaderDetails(
+  ch: any,
+  fallbackChannel?: Channel,
+  nameHint?: string
+): {
+  name: string;
+  handle: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  subscribers: number;
+  videoCountText?: string;
+  description: string;
+  verified: boolean;
+} {
+  const headerAny = ch?.header as any;
+  const pageHeaderAny = ch?.page?.header as any;
+
+  const name =
+    String(
+      ch?.metadata?.title ||
+        headerAny?.content?.title?.dynamic_text_view?.text?.text ||
+        headerAny?.content?.title?.text?.text ||
+        headerAny?.author?.name ||
+        fallbackChannel?.name ||
+        nameHint ||
+        'YouTube Channel'
+    ).trim() || 'YouTube Channel';
+
+  const avatarUrl = pickBestMediaImageUrl(
+    ch?.metadata?.avatar,
+    headerAny?.content?.image?.avatar?.image,
+    headerAny?.content?.image?.decorated_avatar_view?.avatar?.image,
+    headerAny?.content?.image?.decorated_avatar_view_model?.avatar?.avatar_view_model?.image,
+    headerAny?.author?.thumbnails,
+    pageHeaderAny?.content?.image?.avatar?.image,
+    fallbackChannel?.avatarUrl
+  );
+
+  const bannerUrl = pickBestMediaImageUrl(
+    headerAny?.content?.banner?.image,
+    headerAny?.banner,
+    headerAny?.tv_banner,
+    headerAny?.mobile_banner,
+    pageHeaderAny?.content?.banner?.image,
+    pageHeaderAny?.banner,
+    fallbackChannel?.bannerUrl
+  );
+
+  let subscribers = fallbackChannel?.subscribers || 0;
+  let handle =
+    ch?.metadata?.vanity_channel_url?.split('/').filter(Boolean).pop() ||
+    fallbackChannel?.handle ||
+    '';
+  let videoCountText: string | undefined = fallbackChannel?.videoCountText;
+
+  const directSubCandidates = [
+    headerAny?.subscribers?.text,
+    headerAny?.subscribers?.toString?.(),
+    headerAny?.subscriber_count?.text,
+    headerAny?.subscriber_count?.toString?.(),
+  ];
+  for (const cand of directSubCandidates) {
+    if (typeof cand === 'string' && /subscriber/i.test(cand)) {
+      const parsed = parseCompactNumberString(cand);
+      if (parsed > 0) {
+        subscribers = parsed;
+        break;
+      }
+    }
+  }
+
+  const metadataRows =
+    headerAny?.content?.metadata?.metadata_rows ||
+    pageHeaderAny?.content?.metadata?.metadata_rows ||
+    [];
+  for (const row of metadataRows) {
+    for (const part of row?.metadata_parts || []) {
+      const txt = String(part?.text?.text || part?.text?.toString?.() || '').trim();
+      if (!txt) continue;
+      if (txt.startsWith('@')) {
+        handle = txt;
+      } else if (/subscriber/i.test(txt)) {
+        const parsed = parseCompactNumberString(txt);
+        if (parsed > 0) subscribers = parsed;
+      } else if (/video/i.test(txt)) {
+        videoCountText = txt;
+      }
+    }
+  }
+
+  if (!handle) {
+    handle = `@${name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24) || 'channel'}`;
+  } else if (!handle.startsWith('@')) {
+    handle = `@${handle}`;
+  }
+
+  const description = String(
+    ch?.metadata?.description ||
+      headerAny?.content?.description?.description?.content ||
+      fallbackChannel?.description ||
+      ''
+  ).trim();
+
+  const headerTitleRaw = (() => {
+    try {
+      return JSON.stringify(headerAny?.content?.title || headerAny?.author || {});
+    } catch {
+      return '';
+    }
+  })();
+
+  const verified = Boolean(
+    headerAny?.author?.is_verified ||
+      headerAny?.author?.is_verified_artist ||
+      /CHECK_CIRCLE_FILLED|VERIFIED|BADGE_STYLE_TYPE_VERIFIED/i.test(headerTitleRaw) ||
+      fallbackChannel?.verified ||
+      subscribers >= 100_000
+  );
+
+  return {
+    name,
+    handle,
+    avatarUrl,
+    bannerUrl,
+    subscribers,
+    videoCountText,
+    description,
+    verified,
+  };
+}
+
 export function extractChaptersFromDescription(description: string): VideoChapter[] {
   if (!description) return [];
   const lines = description.split('\n');
@@ -215,6 +409,137 @@ export function getQualityOptionByCode(
     if (exact) return exact;
   }
   return opts[0] || YOUTUBE_QUALITY_DEFINITIONS[4]; // default 1080p
+}
+
+export const PLAYER_PREFS_STORAGE_KEY = 'yt_player_preferences_v1';
+
+export interface PlayerPreferences {
+  subtitlesEnabled: boolean;
+  qualityMode: string; // 'auto' | 'highest' | YouTube quality code (e.g. 'hd1080', 'hd720', 'large', 'medium')
+}
+
+export const DEFAULT_PLAYER_PREFERENCES: PlayerPreferences = {
+  subtitlesEnabled: false,
+  qualityMode: 'auto',
+};
+
+function sanitizeQualityMode(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_PLAYER_PREFERENCES.qualityMode;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'auto' || trimmed === 'highest') return trimmed;
+  const normalized = normalizeQualityCode(trimmed);
+  return normalized || DEFAULT_PLAYER_PREFERENCES.qualityMode;
+}
+
+export function readPersistedPlayerPreferences(
+  storage?: Pick<Storage, 'getItem'> | null
+): PlayerPreferences {
+  const store =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+      ? window.localStorage
+      : null;
+  if (!store) return { ...DEFAULT_PLAYER_PREFERENCES };
+  try {
+    const raw = store.getItem(PLAYER_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PLAYER_PREFERENCES };
+    const parsed = JSON.parse(raw);
+    return {
+      subtitlesEnabled: Boolean(parsed?.subtitlesEnabled),
+      qualityMode: sanitizeQualityMode(parsed?.qualityMode),
+    };
+  } catch {
+    return { ...DEFAULT_PLAYER_PREFERENCES };
+  }
+}
+
+export function savePersistedPlayerPreferences(
+  partial: Partial<PlayerPreferences>,
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+): PlayerPreferences {
+  const store =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+      ? window.localStorage
+      : null;
+  const current = readPersistedPlayerPreferences(store);
+  const next: PlayerPreferences = {
+    subtitlesEnabled:
+      typeof partial.subtitlesEnabled === 'boolean'
+        ? partial.subtitlesEnabled
+        : current.subtitlesEnabled,
+    qualityMode:
+      partial.qualityMode !== undefined
+        ? sanitizeQualityMode(partial.qualityMode)
+        : current.qualityMode,
+  };
+  if (store) {
+    try {
+      store.setItem(PLAYER_PREFS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }
+  return next;
+}
+
+export function resolvePreferredQualityCode(
+  preferredMode: string,
+  availableCodes?: string[],
+  reportedQuality?: string | null
+): string {
+  const opts = getQualityOptionsForCodes(availableCodes);
+  const highestCode = opts[0]?.code || 'hd1080';
+  const mode = sanitizeQualityMode(preferredMode);
+
+  if (mode === 'auto') {
+    const normReported = normalizeQualityCode(reportedQuality);
+    if (normReported && opts.some((o) => o.code === normReported)) {
+      return normReported;
+    }
+    return highestCode;
+  }
+
+  if (mode === 'highest') {
+    return highestCode;
+  }
+
+  const exact = opts.find((o) => o.code === mode);
+  if (exact) return exact.code;
+
+  const targetDef = YOUTUBE_QUALITY_DEFINITIONS.find((q) => q.code === mode);
+  if (!targetDef) return highestCode;
+
+  // Pick the highest available quality at or below the preferred resolution; otherwise the lowest available
+  const atOrBelow = opts.find((o) => o.resolution <= targetDef.resolution);
+  return atOrBelow ? atOrBelow.code : opts[opts.length - 1]?.code || highestCode;
+}
+
+export function resolveDoubleTapZone(
+  clientX: number,
+  rectLeft: number,
+  rectWidth: number
+): 'left' | 'center' | 'right' {
+  const safeWidth = Math.max(1, rectWidth);
+  const pct = (clientX - rectLeft) / safeWidth;
+  if (pct < 0.38) return 'left';
+  if (pct > 0.62) return 'right';
+  return 'center';
+}
+
+export function computeRelativeSeekTime(
+  currentSec: number,
+  deltaSec: number,
+  durationSec: number
+): number {
+  const base = Number.isFinite(currentSec) ? currentSec : 0;
+  const target = base + deltaSec;
+  if (durationSec > 0 && Number.isFinite(durationSec)) {
+    return Math.max(0, Math.min(durationSec, target));
+  }
+  return Math.max(0, target);
 }
 
 export type PlayerLifecycleState =
@@ -559,12 +884,11 @@ export function mapInnertubeChannelNode(item: any): Channel | null {
   const name = rawName.trim();
   if (!id || !name) return null;
 
-  const rawAvatar =
-    cr?.author?.thumbnails?.[0]?.url ||
-    cr?.thumbnail?.thumbnails?.[cr?.thumbnail?.thumbnails?.length - 1]?.url ||
-    cr?.thumbnail?.thumbnails?.[0]?.url ||
-    cr?.thumbnails?.[0]?.url;
-  const avatarUrl = normalizeMediaUrl(rawAvatar);
+  const avatarUrl = pickBestMediaImageUrl(
+    cr?.author?.thumbnails,
+    cr?.thumbnail?.thumbnails,
+    cr?.thumbnails
+  );
 
   const isVerified = Boolean(
     cr?.author?.is_verified ||
@@ -757,12 +1081,47 @@ export function mapInnertubeVideoNode(
     }
   }
 
+  // Extract creator name from LockupView row 0 or avatar a11y_label ("Go to channel CarryMinati")
+  const firstRowParts: string[] = (lockupRows[0]?.metadata_parts || [])
+    .map((p: any) => String(p?.text?.text || p?.text?.toString?.() || '').trim())
+    .filter(Boolean);
+  const isViewOrDateText = (txt: string) =>
+    /view|watching|ago|streamed|scheduled|premiere|yesterday|today/i.test(txt) ||
+    /^[\d,.]+\s*[KMBkmb]?$/.test(txt.trim());
+  const lockupAuthorFromRow =
+    firstRowParts.length > 0 && !isViewOrDateText(firstRowParts[0])
+      ? firstRowParts.join(' ').trim()
+      : '';
+  const rawAvatarA11y = String(
+    item?.metadata?.image?.a11y_label ||
+      item?.metadata?.image?.avatar?.a11y_label ||
+      ''
+  ).trim();
+  const lockupAuthorFromA11y = rawAvatarA11y
+    ? rawAvatarA11y.replace(/^Go to channel\s+/i, '').trim()
+    : '';
+  const lockupAuthorName = lockupAuthorFromRow || lockupAuthorFromA11y;
+
+  const lockupAvatarEndpointPayload =
+    item?.metadata?.image?.renderer_context?.command_context?.on_tap?.payload ||
+    item?.metadata?.image?.avatars?.[0]?.renderer_context?.command_context?.on_tap?.payload;
+  const lockupChannelId: string | undefined = lockupAvatarEndpointPayload?.browseId;
+  const lockupCanonicalHandle: string | undefined =
+    typeof lockupAvatarEndpointPayload?.canonicalBaseUrl === 'string'
+      ? lockupAvatarEndpointPayload.canonicalBaseUrl.replace(/^\//, '')
+      : undefined;
+
   let lockupDurationText = '';
+  const lockupStatusBadges: string[] = [];
   const overlays = item?.content_image?.overlays || [];
   for (const ov of overlays) {
     for (const b of ov?.badges || []) {
-      if (typeof b?.text === 'string' && b.text.trim()) {
-        lockupDurationText = b.text.trim();
+      const bText = typeof b?.text === 'string' ? b.text.trim() : '';
+      if (!bText) continue;
+      if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(bText)) {
+        if (!lockupDurationText) lockupDurationText = bText;
+      } else if (/^live$|live now|upcoming|premiere/i.test(bText)) {
+        lockupStatusBadges.push(bText);
       }
     }
   }
@@ -788,6 +1147,7 @@ export function mapInnertubeVideoNode(
     item?.author?.name ||
     item?.channel?.name ||
     item?.short_byline_text?.toString?.() ||
+    lockupAuthorName ||
     fallbackChannel?.name ||
     'YouTube Creator';
 
@@ -795,21 +1155,36 @@ export function mapInnertubeVideoNode(
     item?.author?.endpoint?.payload?.browseId ||
     item?.author?.id ||
     item?.channel?.id ||
+    lockupChannelId ||
     fallbackChannel?.id ||
     `ch_${authorName.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
 
-  const authorAvatar = normalizeMediaUrl(
-    item?.author?.thumbnails?.[0]?.url ||
-      item?.channel?.thumbnails?.[0]?.url ||
-      item?.author?.avatar_thumbnail_url ||
-      item?.metadata?.image?.decorated_avatar_view_model?.avatar?.avatar_view_model?.image?.sources?.[0]?.url ||
-      fallbackChannel?.avatarUrl
+  const authorAvatar = pickBestMediaImageUrl(
+    item?.author?.thumbnails,
+    item?.channel?.thumbnails,
+    item?.author?.avatar_thumbnail_url,
+    item?.metadata?.image?.avatar?.image,
+    item?.metadata?.image?.avatars?.[0]?.image,
+    item?.metadata?.image?.decorated_avatar_view?.avatar?.image,
+    item?.metadata?.image?.decorated_avatar_view_model?.avatar?.avatar_view_model?.image,
+    fallbackChannel?.avatarUrl
   );
+
+  const lockupRowVerified = (() => {
+    try {
+      const row0 = lockupRows[0];
+      if (!row0) return false;
+      return /CHECK_CIRCLE_FILLED|VERIFIED|BADGE_STYLE_TYPE_VERIFIED/i.test(JSON.stringify(row0));
+    } catch {
+      return false;
+    }
+  })();
 
   const isVerified = Boolean(
     item?.author?.is_verified ||
       item?.author?.is_verified_artist ||
       item?.badges?.some?.((b: any) => /verified/i.test(b?.label || b?.tooltip || '')) ||
+      lockupRowVerified ||
       fallbackChannel?.verified
   );
 
@@ -818,8 +1193,8 @@ export function mapInnertubeVideoNode(
         .map((b: any) => (typeof b === 'string' ? b : b?.label || b?.text || b?.style || ''))
         .filter(Boolean)
     : [];
-  if (lockupDurationText && /live|upcoming/i.test(lockupDurationText)) {
-    rawBadges.push(lockupDurationText);
+  for (const sb of lockupStatusBadges) {
+    rawBadges.push(sb);
   }
 
   const durationSec =
@@ -831,12 +1206,22 @@ export function mapInnertubeVideoNode(
           item?.duration?.text || item?.length_text?.toString?.() || lockupDurationText || '0:00'
         );
 
-  const lockupViewPart = lockupParts.find((p) => /view|watching/i.test(p)) || '';
+  const lockupStatsParts = lockupAuthorFromRow ? lockupParts.slice(firstRowParts.length) : lockupParts;
+  const lockupViewPart =
+    lockupStatsParts.find((p) => /view|watching/i.test(p)) ||
+    lockupStatsParts.find((p) => /^[\d,.]+\s*[KMBkmb]?$/.test(p.trim())) ||
+    '';
   const lockupDatePart =
-    lockupParts.find((p) => /ago|streamed|scheduled|premiere|yesterday|today/i.test(p)) || '';
+    lockupStatsParts.find((p) => /ago|streamed|scheduled|premiere|yesterday|today/i.test(p)) || '';
 
   const a11yText = typeof item?.accessibility_text === 'string' ? item.accessibility_text : '';
   const a11yViewsMatch = a11yText.match(/([\d,.]+\s*(?:million|billion|thousand|[KMB])?\s*views)/i);
+
+  const videoInfoText = item?.video_info?.toString?.() || '';
+  const videoInfoParts = videoInfoText ? videoInfoText.split('•').map((s: string) => s.trim()) : [];
+  const videoInfoViews = videoInfoParts.find((p: string) => /view|watching/i.test(p)) || '';
+  const videoInfoDate =
+    videoInfoParts.find((p: string) => /ago|streamed|scheduled|premiere|yesterday|today/i.test(p)) || '';
 
   const secondaryMeta: string = item?.overlay_metadata?.secondary_text?.text || '';
   const secondaryParts = secondaryMeta.split('·').map((s: string) => s.trim());
@@ -845,6 +1230,7 @@ export function mapInnertubeVideoNode(
     item?.short_view_count?.toString?.() ||
     item?.views?.toString?.() ||
     lockupViewPart ||
+    videoInfoViews ||
     secondaryParts[0] ||
     a11yViewsMatch?.[1] ||
     '';
@@ -860,6 +1246,7 @@ export function mapInnertubeVideoNode(
   const publishedText =
     item?.published?.toString?.() ||
     lockupDatePart ||
+    videoInfoDate ||
     secondaryParts[1] ||
     (isLive ? 'Streaming live now' : 'Recently');
 
@@ -885,13 +1272,12 @@ export function mapInnertubeVideoNode(
   );
 
   const bestThumb =
-    normalizeMediaUrl(
-      item?.thumbnails?.[0]?.url ||
-        item?.thumbnail?.[0]?.url ||
-        item?.content_image?.image?.[0]?.url ||
-        item?.content_image?.primary_thumbnail?.image?.[0]?.url ||
-        item?.thumbnail_view_model?.image?.[0]?.url ||
-        item?.thumbnail_view_model?.image?.sources?.[0]?.url
+    pickBestMediaImageUrl(
+      item?.thumbnails,
+      item?.thumbnail,
+      item?.content_image?.image,
+      item?.content_image?.primary_thumbnail?.image,
+      item?.thumbnail_view_model?.image
     ) || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 
   const descSnippet =
@@ -911,6 +1297,7 @@ export function mapInnertubeVideoNode(
   const handle =
     fallbackChannel?.handle ||
     item?.author?.endpoint?.payload?.canonicalBaseUrl?.replace(/^\//, '') ||
+    lockupCanonicalHandle ||
     `@${authorName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'creator'}`;
 
   const channel: Channel = fallbackChannel
@@ -1077,6 +1464,73 @@ export function hasChannelUnseenNewUploads(
   );
 }
 
+function isGenericChannelDescription(desc?: string): boolean {
+  if (!desc || !desc.trim()) return true;
+  return /^Official YouTube channel of /i.test(desc.trim());
+}
+
+function isGenericJoinedDate(joined?: string): boolean {
+  if (!joined || !joined.trim()) return true;
+  return /^(Joined YouTube|YouTube Channel|YouTube)$/i.test(joined.trim());
+}
+
+export function mergeChannelRecord(existing: Channel, incoming: Channel): Channel {
+  const existingAvatarRes = estimateImageUrlResolution(existing.avatarUrl);
+  const incomingAvatarRes = estimateImageUrlResolution(incoming.avatarUrl);
+  const resolvedAvatarUrl =
+    incoming.avatarUrl &&
+    (!existing.avatarUrl || incomingAvatarRes >= existingAvatarRes)
+      ? incoming.avatarUrl
+      : existing.avatarUrl || incoming.avatarUrl;
+
+  const resolvedBannerUrl =
+    incoming.bannerUrl || existing.bannerUrl;
+
+  const resolvedName =
+    incoming.name && incoming.name !== 'YouTube Creator' && incoming.name !== 'YouTube Channel'
+      ? incoming.name
+      : existing.name || incoming.name;
+
+  const resolvedHandle =
+    incoming.handle && incoming.handle !== '@creator' && incoming.handle !== '@channel'
+      ? incoming.handle
+      : existing.handle || incoming.handle;
+
+  const resolvedDescription = !isGenericChannelDescription(incoming.description)
+    ? incoming.description
+    : !isGenericChannelDescription(existing.description)
+    ? existing.description
+    : incoming.description || existing.description;
+
+  const resolvedJoinedDate = !isGenericJoinedDate(incoming.joinedDate)
+    ? incoming.joinedDate
+    : !isGenericJoinedDate(existing.joinedDate)
+    ? existing.joinedDate
+    : incoming.joinedDate || existing.joinedDate;
+
+  return {
+    ...existing,
+    ...incoming,
+    name: resolvedName,
+    handle: resolvedHandle,
+    verified: Boolean(existing.verified || incoming.verified),
+    subscribers: incoming.subscribers > 0 ? incoming.subscribers : existing.subscribers,
+    avatarUrl: resolvedAvatarUrl,
+    bannerUrl: resolvedBannerUrl,
+    description: resolvedDescription,
+    joinedDate: resolvedJoinedDate,
+    totalViews: incoming.totalViews || existing.totalViews,
+    videoCountText: incoming.videoCountText || existing.videoCountText,
+    country: incoming.country || existing.country,
+    canonicalUrl: incoming.canonicalUrl || existing.canonicalUrl,
+    links:
+      incoming.links && incoming.links.length > 0
+        ? incoming.links
+        : existing.links,
+    hasMembership: Boolean(existing.hasMembership || incoming.hasMembership),
+  };
+}
+
 export function deduplicateChannelsList(channels: Channel[]): Channel[] {
   const byId = new Map<string, Channel>();
   for (const ch of channels) {
@@ -1085,15 +1539,7 @@ export function deduplicateChannelsList(channels: Channel[]): Channel[] {
     if (!existing) {
       byId.set(ch.id, ch);
     } else {
-      // Keep the richer channel metadata without ever altering real subscriber count
-      byId.set(ch.id, {
-        ...existing,
-        ...ch,
-        subscribers: ch.subscribers > 0 ? ch.subscribers : existing.subscribers,
-        avatarUrl: ch.avatarUrl || existing.avatarUrl,
-        bannerUrl: ch.bannerUrl || existing.bannerUrl,
-        hasMembership: Boolean(ch.hasMembership || existing.hasMembership),
-      });
+      byId.set(ch.id, mergeChannelRecord(existing, ch));
     }
   }
   return Array.from(byId.values());

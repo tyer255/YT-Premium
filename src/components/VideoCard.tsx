@@ -147,17 +147,21 @@ export function VideoCard({
         </button>
       </div>
 
-      {/* Bottom right Duration or Live tag */}
+      {/* Bottom right Duration, Shorts, or Live tag (never render 0:00) */}
       {video.isLive ? (
         <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-[#cc0000] text-white text-[11px] font-semibold tracking-wide flex items-center gap-1 leading-none">
           <Radio className="w-3 h-3" />
           <span>LIVE</span>
         </span>
-      ) : (
+      ) : video.durationSeconds > 0 ? (
         <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-white/10 text-white text-[12px] font-medium leading-none tabular-nums">
           {formatDuration(video.durationSeconds)}
         </span>
-      )}
+      ) : video.isShort ? (
+        <span className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-white/10 text-white text-[10px] font-semibold tracking-wider uppercase leading-none">
+          SHORTS
+        </span>
+      ) : null}
     </div>
   );
 
@@ -257,8 +261,9 @@ export function VideoCard({
           <button
             type="button"
             onClick={() => onOpenChannel(channel.id)}
-            className="mt-1 flex items-center gap-1 text-[12px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1]"
+            className="mt-1 flex items-center gap-1.5 text-[12px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] max-w-full"
           >
+            <ChannelAvatar channel={channel} size="xs" className="!w-4 !h-4 shrink-0" />
             <span className="truncate">{channel.name}</span>
             {channel.verified && <VerifiedBadgeIcon className="w-3 h-3 shrink-0" />}
           </button>
